@@ -1,4 +1,5 @@
 import type { AppState, TelemetryFrame, Vec3, VideoViewport } from '../types';
+import { renderAnatomicalBodyMesh } from './bodyMesh';
 import { GeometryLayerRenderer } from './geometryLayers';
 import { PlaygroundLayerRenderer } from './playgroundLayers';
 
@@ -18,25 +19,10 @@ const HAND_CONNECTIONS: [number, number][] = [
   [0, 17],
 ];
 
-// Upper-body & arm segments from MediaPipe Pose (shoulders, elbows, wrists, torso)
-const ARM_POSE_CONNECTIONS: [number, number][] = [
-  [11, 12], // clavicle / shoulder axis
-  [11, 13], // upper arm L
-  [13, 15], // forearm L
-  [12, 14], // upper arm R
-  [14, 16], // forearm R
-  [11, 23], // torso L
-  [12, 24], // torso R
-];
-
 export class CanvasRenderer {
   public readonly geometry = new GeometryLayerRenderer();
   public readonly playground = new PlaygroundLayerRenderer();
 
-  /**
-   * Computes the exact cover-fitted rectangle where the video is drawn so every
-   * landmark (face, hands, arms, objects) projects with sub-pixel precision.
-   */
   public computeVideoViewport(
     video: HTMLVideoElement,
     w: number,
@@ -112,17 +98,20 @@ export class CanvasRenderer {
       this.drawDraftingGrid(ctx, w, h, state.pureGeometry ? 0.11 : 0.05);
     }
 
-    // 4. Tab-specific mathematical & geometric overlays (all projected through vp!)
+    // 4. Tab-specific mathematical & geometric overlays
     if (state.activeTab === 'equations') {
-      this.drawArmPoseSkeleton(ctx, vp, frame, true);
+      // Full sculptural body/arm mesh + elbow angles + face/hand equations + object dimensional calipers
+      renderAnatomicalBodyMesh(ctx, vp, frame.pose, frame.face, 0.92);
+      this.drawElbowAngleCallouts(ctx, vp, frame);
       this.drawEquationAnchors(ctx, vp, frame);
+      this.drawObjectEquationCalipers(ctx, vp, frame);
     } else if (state.activeTab === 'geometry') {
+      renderAnatomicalBodyMesh(ctx, vp, frame.pose, frame.face, 0.88);
       this.geometry.render(ctx, vp, frame, state.geometryLayers);
-      this.drawArmPoseSkeleton(ctx, vp, frame, false);
-      this.drawRefinedHandSkeleton(ctx, vp, frame, 0.65);
+      this.drawRefinedHandSkeleton(ctx, vp, frame, 0.78);
     } else if (state.activeTab === 'playground') {
-      this.drawArmPoseSkeleton(ctx, vp, frame, false);
-      this.drawRefinedHandSkeleton(ctx, vp, frame, 0.5);
+      renderAnatomicalBodyMesh(ctx, vp, frame.pose, frame.face, 0.45);
+      this.drawRefinedHandSkeleton(ctx, vp, frame, 0.52);
       this.playground.render(ctx, w, h, vp, frame, state.playground);
     }
 
@@ -193,7 +182,7 @@ export class CanvasRenderer {
     const padX = 6;
     const boxH = 16;
 
-    ctx.fillStyle = 'rgba(12, 13, 14, 0.8)';
+    ctx.fillStyle = 'rgba(12, 13, 14, 0.82)';
     ctx.fillRect(x, y - boxH + 3, tw + padX * 2, boxH);
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = 0.7;
@@ -244,22 +233,17 @@ export class CanvasRenderer {
 
     ctx.save();
     ctx.strokeStyle = color;
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
     ctx.arc(b.x, b.y, radius, a1, a1 + diff, diff < 0);
     ctx.stroke();
     ctx.restore();
   }
 
-  /**
-   * Draws upper-body, shoulders, elbows, forearms, and wrists from PoseLandmarker,
-   * with live elbow flexion protractor arcs in Equations mode.
-   */
-  private drawArmPoseSkeleton(
+  private drawElbowAngleCallouts(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
-    frame: TelemetryFrame,
-    showAngleReadouts: boolean
+    frame: TelemetryFrame
   ): void {
     if (!frame.pose.detected) return;
     const lm = frame.pose.landmarks;
@@ -269,63 +253,78 @@ export class CanvasRenderer {
       return { x: vp.dx + pt.x * vp.drawW, y: vp.dy + pt.y * vp.drawH };
     };
 
+    const sL = p(11);
+    const eL = p(13);
+    const wL = p(15);
+    if (sL && eL && wL && frame.pose.leftElbowAngleDeg !== null) {
+      this.drawAngleArc(ctx, sL, eL, wL, 22, OCHRE);
+      this.drawMicroPill(
+        ctx,
+        eL.x + 14,
+        eL.y - 6,
+        `θ_L ${frame.pose.leftElbowAngleDeg.toFixed(0)}°`,
+        OCHRE
+      );
+    }
+
+    const sR = p(12);
+    const eR = p(14);
+    const wR = p(16);
+    if (sR && eR && wR && frame.pose.rightElbowAngleDeg !== null) {
+      this.drawAngleArc(ctx, sR, eR, wR, 22, OCHRE);
+      this.drawMicroPill(
+        ctx,
+        eR.x + 14,
+        eR.y - 6,
+        `θ_R ${frame.pose.rightElbowAngleDeg.toFixed(0)}°`,
+        OCHRE
+      );
+    }
+  }
+
+  /**
+   * In Equations tab, draws architectural dimensional calipers, diagonal aspect ratio,
+   * and golden-ratio comparison directly on each detected surrounding object (e.g. phone).
+   */
+  private drawObjectEquationCalipers(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    frame: TelemetryFrame
+  ): void {
+    if (frame.objects.length === 0) return;
+
     ctx.save();
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (const [i, j] of ARM_POSE_CONNECTIONS) {
-      const pa = p(i);
-      const pb = p(j);
-      if (!pa || !pb) continue;
-      ctx.moveTo(pa.x, pa.y);
-      ctx.lineTo(pb.x, pb.y);
-    }
-    // Dual-pass polished drafting stroke (obsidian halo + crisp ochre/ivory vector)
-    ctx.strokeStyle = HALO;
-    ctx.lineWidth = 3.2;
-    ctx.stroke();
+    for (const obj of frame.objects) {
+      const x = vp.dx + obj.box.x * vp.drawW;
+      const y = vp.dy + obj.box.y * vp.drawH;
+      const w = obj.box.w * vp.drawW;
+      const h = obj.box.h * vp.drawH;
+      const aspect = Math.max(w, h) / Math.max(1, Math.min(w, h));
 
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.82)';
-    ctx.lineWidth = 1.35;
-    ctx.stroke();
+      // Architectural caliper bounding frame + diagonal vector
+      ctx.strokeStyle = HALO;
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(x, y, w, h);
 
-    // Major arm & shoulder precision nodes
-    for (const idx of [11, 12, 13, 14, 15, 16]) {
-      const pt = p(idx);
-      if (pt) {
-        const isElbow = idx === 13 || idx === 14;
-        this.drawPrecisionJoint(ctx, pt.x, pt.y, isElbow ? 5.2 : 4, OCHRE);
-      }
-    }
+      ctx.strokeStyle = 'rgba(200, 162, 90, 0.78)';
+      ctx.lineWidth = 0.95;
+      ctx.strokeRect(x, y, w, h);
 
-    // Elbow flexion protractor arcs & clean angle callouts
-    if (showAngleReadouts) {
-      const sL = p(11);
-      const eL = p(13);
-      const wL = p(15);
-      if (sL && eL && wL && frame.pose.leftElbowAngleDeg !== null) {
-        this.drawAngleArc(ctx, sL, eL, wL, 20, OCHRE);
-        this.drawMicroPill(
-          ctx,
-          eL.x + 14,
-          eL.y - 6,
-          `θ_elbow ${frame.pose.leftElbowAngleDeg.toFixed(0)}°`,
-          OCHRE
-        );
-      }
+      ctx.strokeStyle = 'rgba(239, 236, 228, 0.48)';
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + w, y + h);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-      const sR = p(12);
-      const eR = p(14);
-      const wR = p(16);
-      if (sR && eR && wR && frame.pose.rightElbowAngleDeg !== null) {
-        this.drawAngleArc(ctx, sR, eR, wR, 20, OCHRE);
-        this.drawMicroPill(
-          ctx,
-          eR.x + 14,
-          eR.y - 6,
-          `θ_elbow ${frame.pose.rightElbowAngleDeg.toFixed(0)}°`,
-          OCHRE
-        );
-      }
+      this.drawMicroPill(
+        ctx,
+        x,
+        Math.max(24, y - 6),
+        `${obj.label.toUpperCase()} · r=${aspect.toFixed(2)}`,
+        OCHRE
+      );
     }
     ctx.restore();
   }
@@ -359,7 +358,6 @@ export class CanvasRenderer {
         ctx.stroke();
       }
 
-      // Inter-ocular baseline
       ctx.strokeStyle = 'rgba(200, 162, 90, 0.72)';
       ctx.lineWidth = 0.9;
       ctx.setLineDash([3, 3]);
@@ -369,7 +367,6 @@ export class CanvasRenderer {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Clean leader line rising ABOVE forehead so label never sits on glasses
       if (frame.face.faceBounds) {
         const b = frame.face.faceBounds;
         const bx = vp.dx + b.x * vp.drawW;
@@ -398,7 +395,6 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // Refined hand skeleton + pinch caliper + knuckle angle protractor
     this.drawRefinedHandSkeleton(ctx, vp, frame, 0.92);
     for (const hand of frame.hands) {
       const tx = vp.dx + hand.thumbTip.x * vp.drawW;
@@ -424,7 +420,6 @@ export class CanvasRenderer {
       const my = (ty + iy) * 0.5;
       this.drawMicroPill(ctx, mx + 10, my - 4, `d=${hand.pinchDistance.toFixed(3)}`, CARMINE);
 
-      // Knuckle angle arc & callout
       const m5 = hand.landmarks[5];
       const m6 = hand.landmarks[6];
       const m7 = hand.landmarks[7];
@@ -458,7 +453,6 @@ export class CanvasRenderer {
         ctx.lineTo(vp.dx + pb.x * vp.drawW, vp.dy + pb.y * vp.drawH);
       }
 
-      // Dual-pass polished drafting line
       ctx.strokeStyle = `rgba(12, 13, 14, ${(alpha * 0.6).toFixed(2)})`;
       ctx.lineWidth = 2.8;
       ctx.stroke();
@@ -467,7 +461,6 @@ export class CanvasRenderer {
       ctx.lineWidth = 1.25;
       ctx.stroke();
 
-      // Precision concentric nodes (larger for fingertips & wrist, fine for phalanges)
       const tips = new Set([0, 4, 8, 12, 16, 20]);
       for (let i = 0; i < hand.landmarks.length; i++) {
         const p = hand.landmarks[i];

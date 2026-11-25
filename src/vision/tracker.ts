@@ -24,7 +24,9 @@ const HAND_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const POSE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
-const OBJECT_MODEL_URL =
+const OBJECT_MODEL_LITE2_URL =
+  'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite';
+const OBJECT_MODEL_LITE0_URL =
   'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
 
 const PLANAR_TECH_LABELS = new Set([
@@ -37,6 +39,7 @@ const PLANAR_TECH_LABELS = new Set([
   'microwave',
   'refrigerator',
   'suitcase',
+  'mouse',
 ]);
 
 const ORGANIC_CURVED_LABELS = new Set([
@@ -88,6 +91,11 @@ function smoothLandmarks(prev: Vec3[] | undefined, next: Vec3[], alpha = 0.55): 
   }));
 }
 
+interface TrackedObjectEntry {
+  obj: DetectedSceneObject;
+  lastSeenMs: number;
+}
+
 export class VisionTracker {
   private faceLandmarker: FaceLandmarker | null = null;
   private handLandmarker: HandLandmarker | null = null;
@@ -101,7 +109,7 @@ export class VisionTracker {
   private prevFace: Vec3[] | undefined;
   private prevPose: Vec3[] | undefined;
   private prevHands: Vec3[][] = [];
-  private smoothedObjects: DetectedSceneObject[] = [];
+  private trackedObjects = new Map<string, TrackedObjectEntry>();
 
   public async init(onProgress?: (msg: string) => void): Promise<void> {
     if (this.ready) return;
@@ -119,15 +127,20 @@ export class VisionTracker {
       () => this.createHandLandmarker(vision, 'CPU')
     );
 
-    onProgress?.('Calibrating upper-body & arm vectors…');
+    onProgress?.('Calibrating full upper-body & arm mesh…');
     this.poseLandmarker = await this.createPoseLandmarker(vision, 'GPU').catch(
       () => this.createPoseLandmarker(vision, 'CPU')
     );
 
-    onProgress?.('Calibrating scene object geometry detector…');
-    this.objectDetector = await this.createObjectDetector(vision, 'GPU').catch(
-      () => this.createObjectDetector(vision, 'CPU')
-    );
+    onProgress?.('Calibrating high-accuracy object geometry detector…');
+    this.objectDetector = await this.createObjectDetector(
+      vision,
+      OBJECT_MODEL_LITE2_URL,
+      'GPU'
+    )
+      .catch(() => this.createObjectDetector(vision, OBJECT_MODEL_LITE2_URL, 'CPU'))
+      .catch(() => this.createObjectDetector(vision, OBJECT_MODEL_LITE0_URL, 'GPU'))
+      .catch(() => this.createObjectDetector(vision, OBJECT_MODEL_LITE0_URL, 'CPU'));
 
     this.ready = true;
     onProgress?.('All optical sensors calibrated.');
@@ -170,13 +183,14 @@ export class VisionTracker {
 
   private async createObjectDetector(
     vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
+    modelUrl: string,
     delegate: 'GPU' | 'CPU'
   ): Promise<ObjectDetector> {
     return ObjectDetector.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: OBJECT_MODEL_URL, delegate },
+      baseOptions: { modelAssetPath: modelUrl, delegate },
       runningMode: 'VIDEO',
-      maxResults: 6,
-      scoreThreshold: 0.36,
+      maxResults: 8,
+      scoreThreshold: 0.18,
     });
   }
 
@@ -220,63 +234,80 @@ export class VisionTracker {
     });
 
     const rawPose = poseRes?.landmarks?.[0]?.map(mapPoint);
-    const poseLandmarks = rawPose ? smoothLandmarks(this.prevPose, rawPose, 0.52) : undefined;
+    const poseLandmarks = rawPose ? smoothLandmarks(this.prevPose, rawPose, 0.56) : undefined;
     this.prevPose = poseLandmarks;
 
-    // Run object detector at ~7.5 Hz when Geometry tab is active so FPS stays locked at 30-60
-    if (detectObjects && this.objectDetector && nowMs - this.lastObjectDetectMs > 130) {
+    // Run high-accuracy object detection at ~8 Hz in both Equations & Geometry tabs
+    if (detectObjects && this.objectDetector && nowMs - this.lastObjectDetectMs > 120) {
       this.lastObjectDetectMs = nowMs;
       const objRes = this.objectDetector.detectForVideo(video, nowMs);
       const vw = video.videoWidth;
       const vh = video.videoHeight;
 
-      const fresh: DetectedSceneObject[] = [];
-      let idx = 0;
+      const labelCounts = new Map<string, number>();
+
       for (const det of objRes.detections ?? []) {
         const cat = det.categories?.[0];
         const bbox = det.boundingBox;
         if (!cat || !bbox) continue;
         const label = cat.categoryName.toLowerCase();
-        // Exclude 'person' — the user gets dedicated face/pose/hand geometry
         if (label === 'person') continue;
 
         const normW = bbox.width / vw;
         const normH = bbox.height / vh;
+        // Skip tiny noise boxes or full-frame background boxes
+        if (normW * normH < 0.004 || normW * normH > 0.72) continue;
+
         const normX = mirror
           ? 1 - (bbox.originX + bbox.width) / vw
           : bbox.originX / vw;
         const normY = bbox.originY / vh;
 
-        fresh.push({
-          id: `${label}-${idx++}`,
-          label: cat.categoryName,
-          score: cat.score,
-          box: {
-            x: Math.max(0, Math.min(1, normX)),
-            y: Math.max(0, Math.min(1, normY)),
-            w: Math.max(0.02, Math.min(1, normW)),
-            h: Math.max(0.02, Math.min(1, normH)),
+        const n = labelCounts.get(label) ?? 0;
+        labelCounts.set(label, n + 1);
+        const key = `${label}-${n}`;
+
+        const nextBox = {
+          x: Math.max(0, Math.min(1, normX)),
+          y: Math.max(0, Math.min(1, normY)),
+          w: Math.max(0.02, Math.min(1, normW)),
+          h: Math.max(0.02, Math.min(1, normH)),
+        };
+
+        const prevEntry = this.trackedObjects.get(key);
+        const a = 0.48;
+        const smoothedBox = prevEntry
+          ? {
+              x: prevEntry.obj.box.x * (1 - a) + nextBox.x * a,
+              y: prevEntry.obj.box.y * (1 - a) + nextBox.y * a,
+              w: prevEntry.obj.box.w * (1 - a) + nextBox.w * a,
+              h: prevEntry.obj.box.h * (1 - a) + nextBox.h * a,
+            }
+          : nextBox;
+
+        this.trackedObjects.set(key, {
+          obj: {
+            id: key,
+            label: cat.categoryName,
+            score: cat.score,
+            box: smoothedBox,
+            pattern: pickPatternForLabel(label),
           },
-          pattern: pickPatternForLabel(label),
+          lastSeenMs: nowMs,
         });
       }
 
-      // Smooth box positions against previous frame by matching label
-      this.smoothedObjects = fresh.map((obj) => {
-        const prev = this.smoothedObjects.find((p) => p.label === obj.label);
-        if (!prev) return obj;
-        const a = 0.42;
-        return {
-          ...obj,
-          box: {
-            x: prev.box.x * (1 - a) + obj.box.x * a,
-            y: prev.box.y * (1 - a) + obj.box.y * a,
-            w: prev.box.w * (1 - a) + obj.box.w * a,
-            h: prev.box.h * (1 - a) + obj.box.h * a,
-          },
-        };
-      });
+      // Hold tracked objects for 650ms across brief occlusion/sticker confidence dips
+      for (const [key, entry] of this.trackedObjects.entries()) {
+        if (nowMs - entry.lastSeenMs > 650) {
+          this.trackedObjects.delete(key);
+        }
+      }
     }
+
+    const activeObjects = detectObjects
+      ? Array.from(this.trackedObjects.values()).map((e) => e.obj)
+      : [];
 
     return {
       faceLandmarks,
@@ -284,7 +315,7 @@ export class VisionTracker {
       handsLandmarks,
       handedness,
       poseLandmarks,
-      objects: detectObjects ? this.smoothedObjects : [],
+      objects: activeObjects,
     };
   }
 
