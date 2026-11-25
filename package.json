@@ -1,0 +1,23 @@
+{
+  "name": "axioma",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Real-time spatial mathematics and living geometry instrument driven by your laptop camera.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.18",
+    "d3-delaunay": "^6.0.4",
+    "katex": "^0.16.11"
+  },
+  "devDependencies": {
+    "@types/d3-delaunay": "^6.0.4",
+    "@types/katex": "^0.16.7",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}
