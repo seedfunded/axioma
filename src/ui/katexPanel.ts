@@ -159,6 +159,30 @@ export class KatexInspector {
         </header>
         <div class="tex-block">${motionFormula}</div>
       </section>
+
+      ${
+        frame.objects.length > 0
+          ? `<section class="plate-card">
+              <header class="plate-card__head">
+                <span class="plate-index">EQ. 05</span>
+                <span class="plate-title">Scene Object Proportions</span>
+                <span class="plate-status is-celadon">${frame.objects.length} LOCKED</span>
+              </header>
+              <div class="object-list">
+                ${frame.objects
+                  .map((o) => {
+                    const rw = o.box.w * frame.videoAspect;
+                    const rh = o.box.h;
+                    const ratio = Math.max(rw, rh) / Math.max(1e-4, Math.min(rw, rh));
+                    return `<div class="object-row"><span>${o.label.toUpperCase()}</span><span class="object-row__pat">r = ${ratio.toFixed(
+                      2
+                    )} (Δφ ${Math.abs(ratio - PHI).toFixed(2)})</span></div>`;
+                  })
+                  .join('')}
+              </div>
+            </section>`
+          : ''
+      }
     `;
   }
 

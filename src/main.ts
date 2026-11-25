@@ -271,8 +271,9 @@ function bootstrap(): void {
         : 16 / 9;
 
     const detectObjects =
-      state.activeTab === 'geometry' &&
-      (state.geometryLayers.objectPatterns || state.geometryLayers.constellation);
+      state.activeTab === 'equations' ||
+      (state.activeTab === 'geometry' &&
+        (state.geometryLayers.objectPatterns || state.geometryLayers.constellation));
 
     const vision = tracker.detect(ui.video, nowMs, state.mirrorVideo, detectObjects);
     const motion = opticalFlow.compute(ui.video, state.mirrorVideo);
