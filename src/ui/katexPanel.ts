@@ -10,9 +10,17 @@ function renderTex(tex: string): string {
   });
 }
 
+const PATTERN_LABELS: Record<string, string> = {
+  'golden-grid': 'Golden Armature φ',
+  phyllotaxis: 'Phyllotaxis 137.5°',
+  vesica: 'Seed of Life',
+  honeycomb: 'Hex Honeycomb',
+  platonic: 'Platonic Octahedron',
+};
+
 export class KatexInspector {
   private lastRenderMs = 0;
-  private readonly intervalMs = 100; // 10 Hz live equation refresh
+  private readonly intervalMs = 100;
 
   public update(
     container: HTMLElement,
@@ -37,6 +45,7 @@ export class KatexInspector {
   private renderEquationsTab(container: HTMLElement, frame: TelemetryFrame): void {
     const f = frame.face;
     const h = frame.hands[0];
+    const p = frame.pose;
 
     const earFormula = renderTex(
       `\\text{EAR} = \\frac{\\|p_2 - p_6\\| + \\|p_3 - p_5\\|}{2\\|p_1 - p_4\\|} = ${
@@ -54,21 +63,23 @@ export class KatexInspector {
 
     const jointFormula = h
       ? renderTex(
-          `\\theta = \\arccos\\!\\left(\\frac{\\vec{u}\\cdot\\vec{v}}{\\|\\vec{u}\\|\\|\\vec{v}\\|}\\right) = ${h.indexJointAngleDeg.toFixed(
+          `\\theta_{\\text{index}} = \\arccos\\!\\left(\\frac{\\vec{u}\\cdot\\vec{v}}{\\|\\vec{u}\\|\\|\\vec{v}\\|}\\right) = ${h.indexJointAngleDeg.toFixed(
             1
           )}^{\\circ}`
         )
       : renderTex(
-          `\\theta = \\arccos\\!\\left(\\frac{\\vec{u}\\cdot\\vec{v}}{\\|\\vec{u}\\|\\|\\vec{v}\\|}\\right)`
+          `\\theta_{\\text{index}} = \\arccos\\!\\left(\\frac{\\vec{u}\\cdot\\vec{v}}{\\|\\vec{u}\\|\\|\\vec{v}\\|}\\right)`
         );
 
-    const pinchFormula = h
+    const armFormula = p.detected
       ? renderTex(
-          `d_{\\text{pinch}} = \\sqrt{\\Delta x^2 + \\Delta y^2 + \\Delta z^2} = ${h.pinchDistance.toFixed(
-            3
-          )}`
+          `\\theta_L = ${
+            p.leftElbowAngleDeg !== null ? `${p.leftElbowAngleDeg.toFixed(0)}^{\\circ}` : '\\text{—}'
+          },\\quad \\theta_R = ${
+            p.rightElbowAngleDeg !== null ? `${p.rightElbowAngleDeg.toFixed(0)}^{\\circ}` : '\\text{—}'
+          },\\quad \\psi_{\\text{sh}} = ${p.shoulderTiltDeg.toFixed(1)}^{\\circ}`
         )
-      : renderTex(`d_{\\text{pinch}} = \\sqrt{\\Delta x^2 + \\Delta y^2 + \\Delta z^2}`);
+      : renderTex(`\\theta_{\\text{elbow}} = \\arccos(\\hat{u}_{\\text{upper}}\\cdot\\hat{u}_{\\text{forearm}})`);
 
     const eulerFormula = f.detected
       ? renderTex(
@@ -84,7 +95,7 @@ export class KatexInspector {
       )}\\quad (\\angle ${frame.motion.dominantAngleDeg.toFixed(0)}^{\\circ})`
     );
 
-    const earPercent = Math.min(100, Math.max(0, (f.earAvg / 0.42) * 100));
+    const earPercent = Math.min(100, Math.max(0, (f.earAvg / 0.38) * 100));
 
     container.innerHTML = `
       <section class="plate-card ${f.isBlinking ? 'plate-card--alert' : ''}">
@@ -112,14 +123,14 @@ export class KatexInspector {
       <section class="plate-card">
         <header class="plate-card__head">
           <span class="plate-index">EQ. 02</span>
-          <span class="plate-title">Hand Kinematics &amp; Vector Angles</span>
-          <span class="plate-status ${h ? 'is-celadon' : ''}">${
-            h ? h.handedness.toUpperCase() : 'NO HAND'
+          <span class="plate-title">Arm &amp; Hand Kinematics</span>
+          <span class="plate-status ${h || p.detected ? 'is-celadon' : ''}">${
+            h ? h.handedness.toUpperCase() : p.detected ? 'ARMS' : 'IDLE'
           }</span>
         </header>
-        <div class="tex-block">${handVelFormula}</div>
+        <div class="tex-block">${armFormula}</div>
+        <div class="tex-block tex-block--sub">${handVelFormula}</div>
         <div class="tex-block tex-block--sub">${jointFormula}</div>
-        <div class="tex-block tex-block--sub">${pinchFormula}</div>
       </section>
 
       <section class="plate-card">
@@ -154,69 +165,57 @@ export class KatexInspector {
   private renderGeometryTab(
     container: HTMLElement,
     frame: TelemetryFrame,
-    state: AppState
+    _state: AppState
   ): void {
-    const vertexCount =
-      (frame.face.detected ? 61 : 0) + frame.hands.length * 21;
+    const entityCount =
+      (frame.face.detected ? 1 : 0) + frame.hands.length + frame.objects.length;
+    const mstEdges = Math.max(0, entityCount - 1);
 
-    const delaunayTex = renderTex(
-      `\\forall\\, T \\in \\mathcal{D}(P),\\quad \\text{circ}(T) \\cap P = \\emptyset`
+    const phylloTex = renderTex(
+      `r_n = c\\sqrt{n},\\quad \\theta_n = n \\cdot 137.508^{\\circ}`
     );
-    const voronoiTex = renderTex(
-      `V(p_i) = \\{x \\in \\mathbb{R}^2 : \\|x - p_i\\| \\le \\|x - p_j\\|\\}`
-    );
-    const phiTex = renderTex(
-      `\\varphi = \\frac{1 + \\sqrt{5}}{2} \\approx 1.618034,\\quad r(\\theta) = a\\,e^{b\\theta}`
+    const mstTex = renderTex(
+      `\\mathcal{T}^* = \\arg\\min_{T} \\sum_{(u,v)\\in T} \\|x_u - x_v\\|_2`
     );
 
-    const activeNames = Object.entries(state.geometryLayers)
-      .filter(([, v]) => v)
-      .map(([k]) => k.toUpperCase())
-      .join(' · ');
+    const objectListHtml =
+      frame.objects.length > 0
+        ? frame.objects
+            .map(
+              (o) =>
+                `<div class="object-row"><span>${o.label.toUpperCase()}</span><span class="object-row__pat">${
+                  PATTERN_LABELS[o.pattern] ?? o.pattern
+                }</span></div>`
+            )
+            .join('')
+        : `<p class="plate-caption">Hold a phone, cup, bottle, book, or plant in frame to inscribe its specific natural geometric pattern.</p>`;
 
     container.innerHTML = `
       <section class="plate-card">
         <header class="plate-card__head">
           <span class="plate-index">GEO. 01</span>
-          <span class="plate-title">Active Manifold Telemetry</span>
-          <span class="plate-status is-celadon">${vertexCount} VERTICES</span>
+          <span class="plate-title">Detected Object Patterns</span>
+          <span class="plate-status is-celadon">${frame.objects.length} OBJECTS</span>
         </header>
-        <div class="stat-row">
-          <div><span class="stat-label">FACE MESH</span><span class="stat-val">${
-            frame.face.detected ? '61 STRUCTURAL' : '—'
-          }</span></div>
-          <div><span class="stat-label">HAND NODES</span><span class="stat-val">${
-            frame.hands.length * 21
-          }</span></div>
-          <div><span class="stat-label">FLOW VECTORS</span><span class="stat-val">${
-            frame.motion.vectors.length
-          }</span></div>
-        </div>
-        <p class="plate-caption">Active layers: ${activeNames || 'NONE'}</p>
+        <div class="object-list">${objectListHtml}</div>
       </section>
 
       <section class="plate-card">
         <header class="plate-card__head">
           <span class="plate-index">GEO. 02</span>
-          <span class="plate-title">Delaunay Empty-Circle Condition</span>
+          <span class="plate-title">Harmonic Constellation (MST)</span>
+          <span class="plate-status">${mstEdges} CHORDS</span>
         </header>
-        <div class="tex-block">${delaunayTex}</div>
+        <div class="tex-block">${mstTex}</div>
+        <p class="plate-caption">Connects your face, hands, and every detected room object with the minimal non-crossing spanning tree.</p>
       </section>
 
       <section class="plate-card">
         <header class="plate-card__head">
           <span class="plate-index">GEO. 03</span>
-          <span class="plate-title">Dual Voronoi Tessellation</span>
+          <span class="plate-title">Natural Phyllotaxis &amp; Golden Ratio</span>
         </header>
-        <div class="tex-block">${voronoiTex}</div>
-      </section>
-
-      <section class="plate-card">
-        <header class="plate-card__head">
-          <span class="plate-index">GEO. 04</span>
-          <span class="plate-title">Logarithmic Golden Spiral</span>
-        </header>
-        <div class="tex-block">${phiTex}</div>
+        <div class="tex-block">${phylloTex}</div>
       </section>
     `;
   }

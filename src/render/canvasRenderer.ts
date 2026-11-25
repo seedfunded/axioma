@@ -1,4 +1,4 @@
-import type { AppState, TelemetryFrame } from '../types';
+import type { AppState, TelemetryFrame, Vec3, VideoViewport } from '../types';
 import { GeometryLayerRenderer } from './geometryLayers';
 import { PlaygroundLayerRenderer } from './playgroundLayers';
 
@@ -7,6 +7,7 @@ const IVORY = '#EFECE4';
 const CARMINE = '#D94E2A';
 const CELADON = '#5C9B8A';
 const OCHRE = '#C8A25A';
+const HALO = 'rgba(12, 13, 14, 0.62)';
 
 const HAND_CONNECTIONS: [number, number][] = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -17,9 +18,43 @@ const HAND_CONNECTIONS: [number, number][] = [
   [0, 17],
 ];
 
+// Upper-body & arm segments from MediaPipe Pose (shoulders, elbows, wrists, torso)
+const ARM_POSE_CONNECTIONS: [number, number][] = [
+  [11, 12], // clavicle / shoulder axis
+  [11, 13], // upper arm L
+  [13, 15], // forearm L
+  [12, 14], // upper arm R
+  [14, 16], // forearm R
+  [11, 23], // torso L
+  [12, 24], // torso R
+];
+
 export class CanvasRenderer {
   public readonly geometry = new GeometryLayerRenderer();
   public readonly playground = new PlaygroundLayerRenderer();
+
+  /**
+   * Computes the exact cover-fitted rectangle where the video is drawn so every
+   * landmark (face, hands, arms, objects) projects with sub-pixel precision.
+   */
+  public computeVideoViewport(
+    video: HTMLVideoElement,
+    w: number,
+    h: number
+  ): VideoViewport {
+    const vw = video.videoWidth || 1280;
+    const vh = video.videoHeight || 720;
+    const scale = Math.max(w / vw, h / vh);
+    const drawW = vw * scale;
+    const drawH = vh * scale;
+    return {
+      dx: (w - drawW) * 0.5,
+      dy: (h - drawH) * 0.5,
+      drawW,
+      drawH,
+      aspect: vw / vh,
+    };
+  }
 
   public render(
     canvas: HTMLCanvasElement,
@@ -44,51 +79,54 @@ export class CanvasRenderer {
     ctx.scale(dpr, dpr);
     const w = rect.width;
     const h = rect.height;
+    const vp = this.computeVideoViewport(video, w, h);
 
     // 1. Archival obsidian backdrop
     ctx.fillStyle = BG_OBSIDIAN;
     ctx.fillRect(0, 0, w, h);
 
-    // 2. Mirrored camera feed with opacity (hidden when Pure Geometry blackout is active)
+    // 2. Mirrored camera feed with opacity
     const effectiveOpacity = state.pureGeometry ? 0 : state.cameraOpacity;
     if (effectiveOpacity > 0.005 && video.readyState >= 2 && video.videoWidth > 0) {
       ctx.save();
       ctx.globalAlpha = effectiveOpacity;
-      this.drawVideoCover(ctx, video, w, h, state.mirrorVideo);
+      this.drawVideoCover(ctx, video, w, vp, state.mirrorVideo);
       ctx.restore();
 
-      // Subtle archival matte vignette for legibility of hairline math
       const grad = ctx.createRadialGradient(
         w * 0.5,
         h * 0.5,
-        Math.min(w, h) * 0.25,
+        Math.min(w, h) * 0.28,
         w * 0.5,
         h * 0.5,
-        Math.max(w, h) * 0.72
+        Math.max(w, h) * 0.74
       );
-      grad.addColorStop(0, 'rgba(12, 13, 14, 0.08)');
-      grad.addColorStop(1, 'rgba(12, 13, 14, 0.56)');
+      grad.addColorStop(0, 'rgba(12, 13, 14, 0.06)');
+      grad.addColorStop(1, 'rgba(12, 13, 14, 0.52)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 3. Precision millimeter drafting grid (stronger in Pure Geometry mode)
+    // 3. Precision millimeter drafting grid
     if (state.showGrid || state.pureGeometry) {
-      this.drawDraftingGrid(ctx, w, h, state.pureGeometry ? 0.11 : 0.055);
+      this.drawDraftingGrid(ctx, w, h, state.pureGeometry ? 0.11 : 0.05);
     }
 
-    // 4. Tab-specific mathematical & geometric overlays
+    // 4. Tab-specific mathematical & geometric overlays (all projected through vp!)
     if (state.activeTab === 'equations') {
-      this.drawEquationAnchors(ctx, w, h, frame);
+      this.drawArmPoseSkeleton(ctx, vp, frame, true);
+      this.drawEquationAnchors(ctx, vp, frame);
     } else if (state.activeTab === 'geometry') {
-      this.geometry.render(ctx, w, h, frame, state.geometryLayers);
-      this.drawHandSkeleton(ctx, w, h, frame, 0.45);
+      this.geometry.render(ctx, vp, frame, state.geometryLayers);
+      this.drawArmPoseSkeleton(ctx, vp, frame, false);
+      this.drawRefinedHandSkeleton(ctx, vp, frame, 0.65);
     } else if (state.activeTab === 'playground') {
-      this.drawHandSkeleton(ctx, w, h, frame, 0.4);
-      this.playground.render(ctx, w, h, frame, state.playground);
+      this.drawArmPoseSkeleton(ctx, vp, frame, false);
+      this.drawRefinedHandSkeleton(ctx, vp, frame, 0.5);
+      this.playground.render(ctx, w, h, vp, frame, state.playground);
     }
 
-    // 5. Corner optical registration marks (crop marks / instrument reticle)
+    // 5. Corner optical registration marks
     this.drawRegistrationMarks(ctx, w, h, frame);
 
     ctx.restore();
@@ -98,23 +136,15 @@ export class CanvasRenderer {
     ctx: CanvasRenderingContext2D,
     video: HTMLVideoElement,
     w: number,
-    h: number,
+    vp: VideoViewport,
     mirror: boolean
   ): void {
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    const scale = Math.max(w / vw, h / vh);
-    const drawW = vw * scale;
-    const drawH = vh * scale;
-    const dx = (w - drawW) * 0.5;
-    const dy = (h - drawH) * 0.5;
-
     ctx.save();
     if (mirror) {
       ctx.translate(w, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(video, dx, dy, drawW, drawH);
+    ctx.drawImage(video, vp.dx, vp.dy, vp.drawW, vp.drawH);
     ctx.restore();
   }
 
@@ -139,7 +169,6 @@ export class CanvasRenderer {
     }
     ctx.stroke();
 
-    // Subtle center axes
     ctx.strokeStyle = `rgba(239, 236, 228, ${(alpha * 1.6).toFixed(3)})`;
     ctx.setLineDash([4, 6]);
     ctx.beginPath();
@@ -151,30 +180,188 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private drawMicroPill(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    text: string,
+    accentColor = IVORY
+  ): void {
+    ctx.save();
+    ctx.font = '500 10px "IBM Plex Mono", monospace';
+    const tw = ctx.measureText(text).width;
+    const padX = 6;
+    const boxH = 16;
+
+    ctx.fillStyle = 'rgba(12, 13, 14, 0.8)';
+    ctx.fillRect(x, y - boxH + 3, tw + padX * 2, boxH);
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 0.7;
+    ctx.strokeRect(x, y - boxH + 3, tw + padX * 2, boxH);
+
+    ctx.fillStyle = IVORY;
+    ctx.fillText(text, x + padX, y - 1);
+    ctx.restore();
+  }
+
+  private drawPrecisionJoint(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radius: number,
+    ringColor: string
+  ): void {
+    ctx.save();
+    ctx.fillStyle = BG_OBSIDIAN;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    ctx.fillStyle = IVORY;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1.2, radius * 0.34), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawAngleArc(
+    ctx: CanvasRenderingContext2D,
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    c: { x: number; y: number },
+    radius: number,
+    color: string
+  ): void {
+    const a1 = Math.atan2(a.y - b.y, a.x - b.x);
+    const a2 = Math.atan2(c.y - b.y, c.x - b.x);
+    let diff = a2 - a1;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, radius, a1, a1 + diff, diff < 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Draws upper-body, shoulders, elbows, forearms, and wrists from PoseLandmarker,
+   * with live elbow flexion protractor arcs in Equations mode.
+   */
+  private drawArmPoseSkeleton(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    frame: TelemetryFrame,
+    showAngleReadouts: boolean
+  ): void {
+    if (!frame.pose.detected) return;
+    const lm = frame.pose.landmarks;
+    const p = (idx: number): { x: number; y: number } | null => {
+      const pt: Vec3 | undefined = lm[idx];
+      if (!pt || pt.x < -0.05 || pt.x > 1.05 || pt.y < -0.05 || pt.y > 1.05) return null;
+      return { x: vp.dx + pt.x * vp.drawW, y: vp.dy + pt.y * vp.drawH };
+    };
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const [i, j] of ARM_POSE_CONNECTIONS) {
+      const pa = p(i);
+      const pb = p(j);
+      if (!pa || !pb) continue;
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+    }
+    // Dual-pass polished drafting stroke (obsidian halo + crisp ochre/ivory vector)
+    ctx.strokeStyle = HALO;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.82)';
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+
+    // Major arm & shoulder precision nodes
+    for (const idx of [11, 12, 13, 14, 15, 16]) {
+      const pt = p(idx);
+      if (pt) {
+        const isElbow = idx === 13 || idx === 14;
+        this.drawPrecisionJoint(ctx, pt.x, pt.y, isElbow ? 5.2 : 4, OCHRE);
+      }
+    }
+
+    // Elbow flexion protractor arcs & clean angle callouts
+    if (showAngleReadouts) {
+      const sL = p(11);
+      const eL = p(13);
+      const wL = p(15);
+      if (sL && eL && wL && frame.pose.leftElbowAngleDeg !== null) {
+        this.drawAngleArc(ctx, sL, eL, wL, 20, OCHRE);
+        this.drawMicroPill(
+          ctx,
+          eL.x + 14,
+          eL.y - 6,
+          `θ_elbow ${frame.pose.leftElbowAngleDeg.toFixed(0)}°`,
+          OCHRE
+        );
+      }
+
+      const sR = p(12);
+      const eR = p(14);
+      const wR = p(16);
+      if (sR && eR && wR && frame.pose.rightElbowAngleDeg !== null) {
+        this.drawAngleArc(ctx, sR, eR, wR, 20, OCHRE);
+        this.drawMicroPill(
+          ctx,
+          eR.x + 14,
+          eR.y - 6,
+          `θ_elbow ${frame.pose.rightElbowAngleDeg.toFixed(0)}°`,
+          OCHRE
+        );
+      }
+    }
+    ctx.restore();
+  }
+
   private drawEquationAnchors(
     ctx: CanvasRenderingContext2D,
-    w: number,
-    h: number,
+    vp: VideoViewport,
     frame: TelemetryFrame
   ): void {
-    // Face ocular reticle + EAR callout + Euler axis triad
     if (frame.face.detected) {
-      const le = { x: frame.face.leftEyeCenter.x * w, y: frame.face.leftEyeCenter.y * h };
-      const re = { x: frame.face.rightEyeCenter.x * w, y: frame.face.rightEyeCenter.y * h };
+      const le = {
+        x: vp.dx + frame.face.leftEyeCenter.x * vp.drawW,
+        y: vp.dy + frame.face.leftEyeCenter.y * vp.drawH,
+      };
+      const re = {
+        x: vp.dx + frame.face.rightEyeCenter.x * vp.drawW,
+        y: vp.dy + frame.face.rightEyeCenter.y * vp.drawH,
+      };
       const eyeColor = frame.face.isBlinking ? CARMINE : IVORY;
 
       ctx.save();
-      ctx.strokeStyle = eyeColor;
-      ctx.lineWidth = 1.1;
-
       for (const eye of [le, re]) {
+        ctx.strokeStyle = HALO;
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.arc(eye.x, eye.y, frame.face.isBlinking ? 14 : 10, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = eyeColor;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
       }
 
       // Inter-ocular baseline
-      ctx.strokeStyle = 'rgba(200, 162, 90, 0.65)';
+      ctx.strokeStyle = 'rgba(200, 162, 90, 0.72)';
+      ctx.lineWidth = 0.9;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(le.x, le.y);
@@ -182,102 +369,112 @@ export class CanvasRenderer {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Leader line to EAR readout
-      const midX = (le.x + re.x) * 0.5;
-      const midY = (le.y + re.y) * 0.5;
-      ctx.strokeStyle = 'rgba(239, 236, 228, 0.45)';
-      ctx.beginPath();
-      ctx.moveTo(midX, midY - 12);
-      ctx.lineTo(midX + 24, midY - 42);
-      ctx.lineTo(midX + 128, midY - 42);
-      ctx.stroke();
-
-      ctx.fillStyle = eyeColor;
-      ctx.font = '500 10.5px "IBM Plex Mono", monospace';
-      ctx.fillText(
-        `EAR ${frame.face.earAvg.toFixed(3)} · B:${frame.face.blinkCount}`,
-        midX + 28,
-        midY - 47
-      );
-
-      // Face proportion frame
+      // Clean leader line rising ABOVE forehead so label never sits on glasses
       if (frame.face.faceBounds) {
         const b = frame.face.faceBounds;
-        const bx = b.x * w;
-        const by = b.y * h;
-        const bw = b.w * w;
-        const bh = b.h * h;
+        const bx = vp.dx + b.x * vp.drawW;
+        const by = vp.dy + b.y * vp.drawH;
+        const bw = b.w * vp.drawW;
+        const bh = b.h * vp.drawH;
+
         const corner = 12;
-        ctx.strokeStyle = 'rgba(200, 162, 90, 0.55)';
+        ctx.strokeStyle = 'rgba(200, 162, 90, 0.62)';
         ctx.lineWidth = 1;
-        // Corner brackets only (no heavy full box)
         ctx.beginPath();
         ctx.moveTo(bx, by + corner); ctx.lineTo(bx, by); ctx.lineTo(bx + corner, by);
         ctx.moveTo(bx + bw - corner, by); ctx.lineTo(bx + bw, by); ctx.lineTo(bx + bw, by + corner);
         ctx.moveTo(bx, by + bh - corner); ctx.lineTo(bx, by + bh); ctx.lineTo(bx + corner, by + bh);
         ctx.moveTo(bx + bw - corner, by + bh); ctx.lineTo(bx + bw, by + bh); ctx.lineTo(bx + bw, by + bh - corner);
         ctx.stroke();
+
+        this.drawMicroPill(
+          ctx,
+          bx,
+          Math.max(24, by - 8),
+          `EAR ${frame.face.earAvg.toFixed(3)} · BLINKS ${frame.face.blinkCount}`,
+          eyeColor
+        );
       }
       ctx.restore();
     }
 
-    // Hand skeleton + live pinch caliper + knuckle angle arc
-    this.drawHandSkeleton(ctx, w, h, frame, 0.85);
+    // Refined hand skeleton + pinch caliper + knuckle angle protractor
+    this.drawRefinedHandSkeleton(ctx, vp, frame, 0.92);
     for (const hand of frame.hands) {
-      const tx = hand.thumbTip.x * w;
-      const ty = hand.thumbTip.y * h;
-      const ix = hand.indexTip.x * w;
-      const iy = hand.indexTip.y * h;
+      const tx = vp.dx + hand.thumbTip.x * vp.drawW;
+      const ty = vp.dy + hand.thumbTip.y * vp.drawH;
+      const ix = vp.dx + hand.indexTip.x * vp.drawW;
+      const iy = vp.dy + hand.indexTip.y * vp.drawH;
 
       ctx.save();
-      // Pinch caliper line
-      ctx.strokeStyle = CARMINE;
-      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = HALO;
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
       ctx.moveTo(tx, ty);
       ctx.lineTo(ix, iy);
       ctx.stroke();
 
+      ctx.strokeStyle = CARMINE;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
       const mx = (tx + ix) * 0.5;
       const my = (ty + iy) * 0.5;
-      ctx.fillStyle = IVORY;
-      ctx.font = '500 10.5px "IBM Plex Mono", monospace';
-      ctx.fillText(`d=${hand.pinchDistance.toFixed(3)}`, mx + 8, my - 6);
+      this.drawMicroPill(ctx, mx + 10, my - 4, `d=${hand.pinchDistance.toFixed(3)}`, CARMINE);
 
-      // Knuckle angle callout
-      const k = hand.landmarks[6];
-      if (k) {
-        ctx.fillStyle = CELADON;
-        ctx.fillText(`θ=${hand.indexJointAngleDeg.toFixed(0)}°`, k.x * w + 10, k.y * h - 8);
+      // Knuckle angle arc & callout
+      const m5 = hand.landmarks[5];
+      const m6 = hand.landmarks[6];
+      const m7 = hand.landmarks[7];
+      if (m5 && m6 && m7) {
+        const p5 = { x: vp.dx + m5.x * vp.drawW, y: vp.dy + m5.y * vp.drawH };
+        const p6 = { x: vp.dx + m6.x * vp.drawW, y: vp.dy + m6.y * vp.drawH };
+        const p7 = { x: vp.dx + m7.x * vp.drawW, y: vp.dy + m7.y * vp.drawH };
+        this.drawAngleArc(ctx, p5, p6, p7, 13, CELADON);
       }
       ctx.restore();
     }
   }
 
-  private drawHandSkeleton(
+  private drawRefinedHandSkeleton(
     ctx: CanvasRenderingContext2D,
-    w: number,
-    h: number,
+    vp: VideoViewport,
     frame: TelemetryFrame,
     alpha: number
   ): void {
     ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
     for (const hand of frame.hands) {
-      ctx.strokeStyle = `rgba(92, 155, 138, ${alpha})`;
-      ctx.lineWidth = 1.15;
       ctx.beginPath();
       for (const [a, b] of HAND_CONNECTIONS) {
         const pa = hand.landmarks[a];
         const pb = hand.landmarks[b];
         if (!pa || !pb) continue;
-        ctx.moveTo(pa.x * w, pa.y * h);
-        ctx.lineTo(pb.x * w, pb.y * h);
+        ctx.moveTo(vp.dx + pa.x * vp.drawW, vp.dy + pa.y * vp.drawH);
+        ctx.lineTo(vp.dx + pb.x * vp.drawW, vp.dy + pb.y * vp.drawH);
       }
+
+      // Dual-pass polished drafting line
+      ctx.strokeStyle = `rgba(12, 13, 14, ${(alpha * 0.6).toFixed(2)})`;
+      ctx.lineWidth = 2.8;
       ctx.stroke();
 
-      ctx.fillStyle = `rgba(239, 236, 228, ${alpha})`;
-      for (const p of hand.landmarks) {
-        ctx.fillRect(p.x * w - 2, p.y * h - 2, 4, 4);
+      ctx.strokeStyle = `rgba(92, 155, 138, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Precision concentric nodes (larger for fingertips & wrist, fine for phalanges)
+      const tips = new Set([0, 4, 8, 12, 16, 20]);
+      for (let i = 0; i < hand.landmarks.length; i++) {
+        const p = hand.landmarks[i];
+        const px = vp.dx + p.x * vp.drawW;
+        const py = vp.dy + p.y * vp.drawH;
+        const r = tips.has(i) ? 3.8 : 2.3;
+        this.drawPrecisionJoint(ctx, px, py, r, tips.has(i) ? IVORY : CELADON);
       }
     }
     ctx.restore();
@@ -295,18 +492,13 @@ export class CanvasRenderer {
     ctx.strokeStyle = 'rgba(239, 236, 228, 0.35)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    // Top-left
     ctx.moveTo(m, m + len); ctx.lineTo(m, m); ctx.lineTo(m + len, m);
-    // Top-right
     ctx.moveTo(w - m - len, m); ctx.lineTo(w - m, m); ctx.lineTo(w - m, m + len);
-    // Bottom-left
     ctx.moveTo(m, h - m - len); ctx.lineTo(m, h - m); ctx.lineTo(m + len, h - m);
-    // Bottom-right
     ctx.moveTo(w - m - len, h - m); ctx.lineTo(w - m, h - m); ctx.lineTo(w - m, h - m - len);
     ctx.stroke();
 
-    // Subtle live sensor coordinate stamp
-    ctx.fillStyle = 'rgba(239, 236, 228, 0.45)';
+    ctx.fillStyle = 'rgba(239, 236, 228, 0.55)';
     ctx.font = '500 10px "IBM Plex Mono", monospace';
     ctx.fillText(
       `OPTICAL FIELD · ${frame.fps.toFixed(0)} FPS · E_k ${frame.motion.kineticEnergy.toFixed(1)}`,
@@ -317,9 +509,20 @@ export class CanvasRenderer {
     if (frame.face.isBlinking) {
       ctx.fillStyle = CARMINE;
       ctx.fillText('● BLINK EVENT', w - m - 102, m + 11);
+    } else if (frame.objects.length > 0) {
+      ctx.fillStyle = OCHRE;
+      ctx.fillText(
+        `● ${frame.objects.length} SCENE OBJECT${frame.objects.length > 1 ? 'S' : ''}`,
+        w - m - 134,
+        m + 11
+      );
     } else if (frame.hands.length > 0) {
       ctx.fillStyle = OCHRE;
-      ctx.fillText(`● ${frame.hands.length} HAND VECTOR${frame.hands.length > 1 ? 'S' : ''}`, w - m - 122, m + 11);
+      ctx.fillText(
+        `● ${frame.hands.length} HAND VECTOR${frame.hands.length > 1 ? 'S' : ''}`,
+        w - m - 122,
+        m + 11
+      );
     }
     ctx.restore();
   }

@@ -1,4 +1,4 @@
-import type { BlinkPulse, PlaygroundState, TelemetryFrame, Vec2 } from '../types';
+import type { BlinkPulse, PlaygroundState, TelemetryFrame, Vec2, VideoViewport } from '../types';
 import {
   buildPresetCurve,
   computeComplexDFT,
@@ -53,26 +53,26 @@ export class PlaygroundLayerRenderer {
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
+    vp: VideoViewport,
     frame: TelemetryFrame,
     state: PlaygroundState
   ): void {
     if (state.blinkPulsesEnabled) {
-      this.drawBlinkPulses(ctx, w, h, frame.timestamp);
+      this.drawBlinkPulses(ctx, vp, frame.timestamp);
     }
 
     if (state.mode === 'lissajous') {
-      this.drawLissajous(ctx, w, h, frame, state);
+      this.drawLissajous(ctx, w, h, vp, frame, state);
     } else if (state.mode === 'rose') {
-      this.drawRose(ctx, w, h, frame, state);
+      this.drawRose(ctx, w, h, vp, frame, state);
     } else {
-      this.drawEpicycles(ctx, w, h, frame, state);
+      this.drawEpicycles(ctx, w, h, vp, frame, state);
     }
   }
 
   private drawBlinkPulses(
     ctx: CanvasRenderingContext2D,
-    w: number,
-    h: number,
+    vp: VideoViewport,
     nowMs: number
   ): void {
     const duration = 1100;
@@ -82,13 +82,12 @@ export class PlaygroundLayerRenderer {
     for (const pulse of this.blinkPulses) {
       const t = (nowMs - pulse.bornAt) / duration;
       const ease = 1 - Math.pow(1 - t, 3);
-      const radius = ease * pulse.maxRadius * Math.min(w, h);
+      const radius = ease * pulse.maxRadius * Math.min(vp.drawW, vp.drawH);
       const alpha = (1 - t) * 0.8;
 
-      const cx = pulse.x * w;
-      const cy = pulse.y * h;
+      const cx = vp.dx + pulse.x * vp.drawW;
+      const cy = vp.dy + pulse.y * vp.drawH;
 
-      // Concentric geodesic rings
       ctx.strokeStyle = `rgba(217, 78, 42, ${alpha.toFixed(2)})`;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
@@ -108,13 +107,13 @@ export class PlaygroundLayerRenderer {
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
+    vp: VideoViewport,
     frame: TelemetryFrame,
     state: PlaygroundState
   ): void {
     const primaryHand = frame.hands[0];
     const tSec = frame.timestamp * 0.001;
 
-    // Pinch controls frequency a (1..7), hand Y controls b (1..6), hand X + blink controls phase
     let a = 3;
     let b = 2;
     let delta = tSec * 0.65 + state.blinkPhaseStep * (Math.PI / 4);
@@ -123,12 +122,12 @@ export class PlaygroundLayerRenderer {
     let radius = Math.min(w, h) * 0.28;
 
     if (primaryHand) {
-      const pinchNorm = Math.min(1, Math.max(0, (primaryHand.pinchDistance - 0.02) / 0.22));
+      const pinchNorm = Math.min(1, Math.max(0, (primaryHand.pinchDistance - 0.03) / 0.28));
       a = Math.max(1, Math.min(7, Math.round(1 + pinchNorm * 6)));
       b = Math.max(1, Math.min(6, Math.round(1 + (1 - primaryHand.palmCenter.y) * 5)));
       delta = primaryHand.palmCenter.x * Math.PI * 2 + state.blinkPhaseStep * (Math.PI / 4);
-      cx = primaryHand.palmCenter.x * w;
-      cy = primaryHand.palmCenter.y * h;
+      cx = vp.dx + primaryHand.palmCenter.x * vp.drawW;
+      cy = vp.dy + primaryHand.palmCenter.y * vp.drawH;
       radius = Math.min(w, h) * (0.18 + pinchNorm * 0.16);
     }
 
@@ -136,7 +135,6 @@ export class PlaygroundLayerRenderer {
     const pts = sampleLissajous({ a, b, delta, scale: radius }, 420);
 
     ctx.save();
-    // Drafting bounding crosshair
     ctx.strokeStyle = 'rgba(239, 236, 228, 0.14)';
     ctx.lineWidth = 0.75;
     ctx.strokeRect(cx - radius, cy - radius, radius * 2, radius * 2);
@@ -147,7 +145,6 @@ export class PlaygroundLayerRenderer {
     ctx.lineTo(cx, cy + radius + 10);
     ctx.stroke();
 
-    // Curve
     ctx.beginPath();
     for (let i = 0; i < pts.length; i++) {
       const px = cx + pts[i].x * radius;
@@ -159,7 +156,6 @@ export class PlaygroundLayerRenderer {
     ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    // Animated harmonic tracer bead
     const beadT = (tSec * 1.4) % (Math.PI * 2);
     const bx = cx + Math.sin(a * beadT + delta) * radius;
     const by = cy + Math.sin(b * beadT) * radius;
@@ -168,7 +164,6 @@ export class PlaygroundLayerRenderer {
     ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Annotation
     ctx.fillStyle = OCHRE;
     ctx.font = '500 11px "IBM Plex Mono", monospace';
     ctx.fillText(
@@ -183,6 +178,7 @@ export class PlaygroundLayerRenderer {
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
+    vp: VideoViewport,
     frame: TelemetryFrame,
     state: PlaygroundState
   ): void {
@@ -197,11 +193,11 @@ export class PlaygroundLayerRenderer {
     let rotation = tSec * 0.25;
 
     if (primaryHand) {
-      const pinchNorm = Math.min(1, Math.max(0, (primaryHand.pinchDistance - 0.02) / 0.22));
+      const pinchNorm = Math.min(1, Math.max(0, (primaryHand.pinchDistance - 0.03) / 0.28));
       n = Math.max(2, Math.min(9, Math.round(2 + pinchNorm * 7)));
       d = Math.max(1, Math.min(7, Math.round(1 + (1 - primaryHand.palmCenter.y) * 6)));
-      cx = primaryHand.palmCenter.x * w;
-      cy = primaryHand.palmCenter.y * h;
+      cx = vp.dx + primaryHand.palmCenter.x * vp.drawW;
+      cy = vp.dy + primaryHand.palmCenter.y * vp.drawH;
       radius = Math.min(w, h) * (0.18 + pinchNorm * 0.16);
       rotation = primaryHand.palmCenter.x * Math.PI + tSec * 0.2;
     }
@@ -210,7 +206,6 @@ export class PlaygroundLayerRenderer {
     const pts = sampleRose({ n, d, rotation, scale: radius }, 480);
 
     ctx.save();
-    // Polar reticle rings
     ctx.strokeStyle = 'rgba(239, 236, 228, 0.12)';
     ctx.lineWidth = 0.75;
     for (const frac of [0.33, 0.66, 1.0]) {
@@ -219,7 +214,6 @@ export class PlaygroundLayerRenderer {
       ctx.stroke();
     }
 
-    // Rose curve
     ctx.beginPath();
     for (let i = 0; i < pts.length; i++) {
       const px = cx + pts[i].x * radius;
@@ -241,13 +235,13 @@ export class PlaygroundLayerRenderer {
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
+    vp: VideoViewport,
     frame: TelemetryFrame,
     state: PlaygroundState
   ): void {
     const primaryHand = frame.hands[0];
 
-    // Pinch thumb + index to air-draw a custom Fourier stroke!
-    const isPinching = primaryHand ? primaryHand.pinchDistance < 0.065 : false;
+    const isPinching = primaryHand ? primaryHand.pinchDistance < 0.08 : false;
     state.isDrawingStroke = isPinching;
 
     if (isPinching && primaryHand) {
@@ -260,7 +254,6 @@ export class PlaygroundLayerRenderer {
         this.rawAirStroke.push(pt);
       }
     } else if (this.wasPinchingToDraw && this.rawAirStroke.length >= 12) {
-      // Finished stroke -> compute real complex DFT
       const resampled = resampleCentered(this.rawAirStroke, 96);
       if (resampled.length >= 12) {
         this.epicycles = computeComplexDFT(resampled);
@@ -270,15 +263,14 @@ export class PlaygroundLayerRenderer {
     }
     this.wasPinchingToDraw = isPinching;
 
-    // Draw in-progress air stroke
     if (isPinching && this.rawAirStroke.length > 1) {
       ctx.save();
       ctx.strokeStyle = CARMINE;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       for (let i = 0; i < this.rawAirStroke.length; i++) {
-        const px = this.rawAirStroke[i].x * w;
-        const py = this.rawAirStroke[i].y * h;
+        const px = vp.dx + this.rawAirStroke[i].x * vp.drawW;
+        const py = vp.dy + this.rawAirStroke[i].y * vp.drawH;
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
@@ -327,7 +319,6 @@ export class PlaygroundLayerRenderer {
     this.epicycleTrace.unshift({ x, y });
     if (this.epicycleTrace.length > 260) this.epicycleTrace.pop();
 
-    // Draw reconstructed DFT curve
     if (this.epicycleTrace.length > 1) {
       ctx.beginPath();
       for (let i = 0; i < this.epicycleTrace.length; i++) {
@@ -340,7 +331,6 @@ export class PlaygroundLayerRenderer {
       ctx.stroke();
     }
 
-    // Pen tip
     ctx.fillStyle = CARMINE;
     ctx.beginPath();
     ctx.arc(x, y, 4, 0, Math.PI * 2);

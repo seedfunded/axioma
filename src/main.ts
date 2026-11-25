@@ -13,10 +13,11 @@ const state: AppState = {
   showGrid: true,
   mirrorVideo: true,
   geometryLayers: {
+    objectPatterns: true,
+    constellation: true,
     delaunay: true,
-    voronoi: true,
     goldenSpiral: true,
-    vectorField: true,
+    vectorField: false,
     handTrails: true,
   },
   playground: {
@@ -35,19 +36,7 @@ const metrics = new MetricsEngine();
 const renderer = new CanvasRenderer();
 const inspector = new KatexInspector();
 
-function mountLayout(): {
-  video: HTMLVideoElement;
-  canvas: HTMLCanvasElement;
-  gate: HTMLElement;
-  initBtn: HTMLButtonElement;
-  statusEl: HTMLElement;
-  subbar: HTMLElement;
-  inspectorScroll: HTMLElement;
-  opacitySlider: HTMLInputElement;
-  opacityVal: HTMLElement;
-  pureToggle: HTMLButtonElement;
-  tabButtons: NodeListOf<HTMLButtonElement>;
-} {
+function mountLayout() {
   const root = document.getElementById('app');
   if (!root) throw new Error('Missing #app mount point');
 
@@ -102,11 +91,11 @@ function mountLayout(): {
             <h1 class="calibration-plate__title">Observe the mathematics of your own motion.</h1>
             <p class="calibration-plate__desc">
               Axioma requests your laptop camera solely for local WebAssembly &amp; WebGL inference.
-              Every blink, hand vector, Delaunay triangulation, and Fourier epicycle is computed on your machine.
+              Face, hands, arms, and surrounding objects are analyzed locally on your machine.
             </p>
             <div class="calibration-plate__specs">
-              <div><span class="spec-key">FACIAL MESH</span><span class="spec-val">478 Landmarks</span></div>
-              <div><span class="spec-key">HANDS</span><span class="spec-val">2 × 21 3D Joints</span></div>
+              <div><span class="spec-key">BODY &amp; FACE</span><span class="spec-val">478 + 33 + 42 pts</span></div>
+              <div><span class="spec-key">SCENE</span><span class="spec-val">Object Patterns</span></div>
               <div><span class="spec-key">PRIVACY</span><span class="spec-val">100% Local</span></div>
             </div>
             <button id="init-camera-btn" class="btn-primary" type="button">
@@ -148,8 +137,9 @@ function renderSubbar(subbar: HTMLElement): void {
   } else if (state.activeTab === 'geometry') {
     const g = state.geometryLayers;
     subbar.innerHTML = `
+      <button class="chip-toggle chip-toggle--accent ${g.objectPatterns ? 'is-on' : ''}" data-geo="objectPatterns">Object Patterns</button>
+      <button class="chip-toggle chip-toggle--accent ${g.constellation ? 'is-on' : ''}" data-geo="constellation">Constellation</button>
       <button class="chip-toggle ${g.delaunay ? 'is-on' : ''}" data-geo="delaunay">Delaunay</button>
-      <button class="chip-toggle ${g.voronoi ? 'is-on' : ''}" data-geo="voronoi">Voronoi</button>
       <button class="chip-toggle chip-toggle--accent ${g.goldenSpiral ? 'is-on' : ''}" data-geo="goldenSpiral">Golden Spiral φ</button>
       <button class="chip-toggle ${g.vectorField ? 'is-on' : ''}" data-geo="vectorField">Vector Field</button>
       <button class="chip-toggle ${g.handTrails ? 'is-on' : ''}" data-geo="handTrails">Trails</button>
@@ -176,7 +166,6 @@ function bootstrap(): void {
   const ui = mountLayout();
   renderSubbar(ui.subbar);
 
-  // Tab switching
   ui.tabButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       const next = btn.dataset.tab as TabId;
@@ -186,14 +175,12 @@ function bootstrap(): void {
     });
   });
 
-  // Camera opacity slider
   ui.opacitySlider.addEventListener('input', () => {
     const v = Number(ui.opacitySlider.value);
     state.cameraOpacity = v / 100;
     ui.opacityVal.textContent = `${v}%`;
   });
 
-  // Pure Geometry blackout toggle
   ui.pureToggle.addEventListener('click', () => {
     state.pureGeometry = !state.pureGeometry;
     ui.pureToggle.classList.toggle('is-on', state.pureGeometry);
@@ -204,7 +191,6 @@ function bootstrap(): void {
       : `${Math.round(state.cameraOpacity * 100)}%`;
   });
 
-  // Subbar delegation
   ui.subbar.addEventListener('click', (ev) => {
     const target = (ev.target as HTMLElement).closest('button');
     if (!target) return;
@@ -241,7 +227,6 @@ function bootstrap(): void {
     }
   });
 
-  // Keyboard shortcuts: 1/2/3 tabs, B for Pure Geometry blackout
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.key === '1') ui.tabButtons[0]?.click();
@@ -257,12 +242,14 @@ function bootstrap(): void {
   let latestFrame: TelemetryFrame = {
     timestamp: lastFrameMs,
     fps: 60,
-    face: metrics.updateFace(undefined, undefined, lastFrameMs),
+    videoAspect: 16 / 9,
+    face: metrics.updateFace(undefined, undefined, lastFrameMs, 16 / 9),
     hands: [],
+    pose: metrics.updatePose(undefined, 16 / 9),
+    objects: [],
     motion: { kineticEnergy: 0, dominantAngleDeg: 0, activeCells: 0, vectors: [] },
   };
 
-  // Initial static equations plate so right panel is never blank before camera init
   inspector.update(
     ui.inspectorScroll,
     latestFrame,
@@ -278,7 +265,16 @@ function bootstrap(): void {
     lastFrameMs = nowMs;
     smoothFps = smoothFps * 0.9 + (1000 / dt) * 0.1;
 
-    const vision = tracker.detect(ui.video, nowMs, state.mirrorVideo);
+    const videoAspect =
+      ui.video.videoWidth && ui.video.videoHeight
+        ? ui.video.videoWidth / ui.video.videoHeight
+        : 16 / 9;
+
+    const detectObjects =
+      state.activeTab === 'geometry' &&
+      (state.geometryLayers.objectPatterns || state.geometryLayers.constellation);
+
+    const vision = tracker.detect(ui.video, nowMs, state.mirrorVideo, detectObjects);
     const motion = opticalFlow.compute(ui.video, state.mirrorVideo);
 
     if (vision) {
@@ -286,18 +282,28 @@ function bootstrap(): void {
         vision.faceLandmarks,
         vision.faceMatrix,
         nowMs,
+        videoAspect,
         (leftEye, rightEye) => {
           state.playground.blinkPhaseStep += 1;
           renderer.playground.spawnBlinkPulse(leftEye, rightEye, nowMs);
         }
       );
-      const hands = metrics.updateHands(vision.handsLandmarks, vision.handedness, nowMs);
+      const hands = metrics.updateHands(
+        vision.handsLandmarks,
+        vision.handedness,
+        nowMs,
+        videoAspect
+      );
+      const pose = metrics.updatePose(vision.poseLandmarks, videoAspect);
 
       latestFrame = {
         timestamp: nowMs,
         fps: smoothFps,
+        videoAspect,
         face,
         hands,
+        pose,
+        objects: vision.objects,
         motion,
       };
     } else {
@@ -305,6 +311,7 @@ function bootstrap(): void {
         ...latestFrame,
         timestamp: nowMs,
         fps: smoothFps,
+        videoAspect,
         motion,
       };
     }
