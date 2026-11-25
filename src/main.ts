@@ -1,0 +1,364 @@
+import './styles/main.css';
+import type { AppState, PlaygroundMode, TabId, TelemetryFrame } from './types';
+import { VisionTracker } from './vision/tracker';
+import { OpticalFlowEstimator } from './vision/opticalFlow';
+import { MetricsEngine } from './math/metrics';
+import { CanvasRenderer } from './render/canvasRenderer';
+import { KatexInspector } from './ui/katexPanel';
+
+const state: AppState = {
+  activeTab: 'equations',
+  cameraOpacity: 0.78,
+  pureGeometry: false,
+  showGrid: true,
+  mirrorVideo: true,
+  geometryLayers: {
+    delaunay: true,
+    voronoi: true,
+    goldenSpiral: true,
+    vectorField: true,
+    handTrails: true,
+  },
+  playground: {
+    mode: 'lissajous',
+    blinkPulsesEnabled: true,
+    epicycleHarmonics: 36,
+    isDrawingStroke: false,
+    strokePoints: [],
+    blinkPhaseStep: 0,
+  },
+};
+
+const tracker = new VisionTracker();
+const opticalFlow = new OpticalFlowEstimator();
+const metrics = new MetricsEngine();
+const renderer = new CanvasRenderer();
+const inspector = new KatexInspector();
+
+function mountLayout(): {
+  video: HTMLVideoElement;
+  canvas: HTMLCanvasElement;
+  gate: HTMLElement;
+  initBtn: HTMLButtonElement;
+  statusEl: HTMLElement;
+  subbar: HTMLElement;
+  inspectorScroll: HTMLElement;
+  opacitySlider: HTMLInputElement;
+  opacityVal: HTMLElement;
+  pureToggle: HTMLButtonElement;
+  tabButtons: NodeListOf<HTMLButtonElement>;
+} {
+  const root = document.getElementById('app');
+  if (!root) throw new Error('Missing #app mount point');
+
+  root.innerHTML = `
+    <header class="instrument-bar">
+      <div class="brand">
+        <span class="brand__name">Axioma</span>
+        <span class="brand__subtitle">Spatial Mathematics Instrument</span>
+      </div>
+
+      <nav class="tab-rail" aria-label="Instrument modes">
+        <button class="tab-btn is-active" data-tab="equations">
+          <span class="tab-btn__num">01</span>Equations
+        </button>
+        <button class="tab-btn" data-tab="geometry">
+          <span class="tab-btn__num">02</span>Geometry
+        </button>
+        <button class="tab-btn" data-tab="playground">
+          <span class="tab-btn__num">03</span>Playground
+        </button>
+      </nav>
+
+      <div class="optical-controls">
+        <div class="slider-group">
+          <label class="control-label" for="opacity-slider">Feed</label>
+          <input
+            id="opacity-slider"
+            class="precision-slider"
+            type="range"
+            min="0"
+            max="100"
+            value="78"
+          />
+          <span id="opacity-val" class="control-value">78%</span>
+        </div>
+
+        <button id="pure-toggle" class="toggle-switch" type="button" aria-pressed="false">
+          <span class="toggle-switch__dot"></span>
+          Pure Geometry
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="viewport-stage">
+        <video id="camera-video" playsinline muted></video>
+        <canvas id="optical-canvas"></canvas>
+
+        <div id="calibration-gate" class="calibration-gate">
+          <div class="calibration-plate">
+            <div class="calibration-plate__eyebrow">ON-DEVICE OPTICAL INSTRUMENT · ZERO CLOUD</div>
+            <h1 class="calibration-plate__title">Observe the mathematics of your own motion.</h1>
+            <p class="calibration-plate__desc">
+              Axioma requests your laptop camera solely for local WebAssembly &amp; WebGL inference.
+              Every blink, hand vector, Delaunay triangulation, and Fourier epicycle is computed on your machine.
+            </p>
+            <div class="calibration-plate__specs">
+              <div><span class="spec-key">FACIAL MESH</span><span class="spec-val">478 Landmarks</span></div>
+              <div><span class="spec-key">HANDS</span><span class="spec-val">2 × 21 3D Joints</span></div>
+              <div><span class="spec-key">PRIVACY</span><span class="spec-val">100% Local</span></div>
+            </div>
+            <button id="init-camera-btn" class="btn-primary" type="button">
+              Initialize Optical Sensor
+            </button>
+            <div id="calibration-status" class="calibration-status"></div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="inspector-sheet">
+        <div id="inspector-subbar" class="inspector-subbar"></div>
+        <div id="inspector-scroll" class="inspector-scroll"></div>
+      </aside>
+    </main>
+  `;
+
+  return {
+    video: root.querySelector('#camera-video') as HTMLVideoElement,
+    canvas: root.querySelector('#optical-canvas') as HTMLCanvasElement,
+    gate: root.querySelector('#calibration-gate') as HTMLElement,
+    initBtn: root.querySelector('#init-camera-btn') as HTMLButtonElement,
+    statusEl: root.querySelector('#calibration-status') as HTMLElement,
+    subbar: root.querySelector('#inspector-subbar') as HTMLElement,
+    inspectorScroll: root.querySelector('#inspector-scroll') as HTMLElement,
+    opacitySlider: root.querySelector('#opacity-slider') as HTMLInputElement,
+    opacityVal: root.querySelector('#opacity-val') as HTMLElement,
+    pureToggle: root.querySelector('#pure-toggle') as HTMLButtonElement,
+    tabButtons: root.querySelectorAll('.tab-btn') as NodeListOf<HTMLButtonElement>,
+  };
+}
+
+function renderSubbar(subbar: HTMLElement): void {
+  if (state.activeTab === 'equations') {
+    subbar.innerHTML = `
+      <button class="chip-toggle ${state.showGrid ? 'is-on' : ''}" data-action="toggle-grid">Drafting Grid</button>
+      <button class="chip-toggle" data-action="reset-blinks">Reset Blink Counter</button>
+    `;
+  } else if (state.activeTab === 'geometry') {
+    const g = state.geometryLayers;
+    subbar.innerHTML = `
+      <button class="chip-toggle ${g.delaunay ? 'is-on' : ''}" data-geo="delaunay">Delaunay</button>
+      <button class="chip-toggle ${g.voronoi ? 'is-on' : ''}" data-geo="voronoi">Voronoi</button>
+      <button class="chip-toggle chip-toggle--accent ${g.goldenSpiral ? 'is-on' : ''}" data-geo="goldenSpiral">Golden Spiral φ</button>
+      <button class="chip-toggle ${g.vectorField ? 'is-on' : ''}" data-geo="vectorField">Vector Field</button>
+      <button class="chip-toggle ${g.handTrails ? 'is-on' : ''}" data-geo="handTrails">Trails</button>
+    `;
+  } else {
+    const p = state.playground;
+    subbar.innerHTML = `
+      <button class="chip-toggle chip-toggle--accent ${p.mode === 'lissajous' ? 'is-on' : ''}" data-mode="lissajous">Lissajous</button>
+      <button class="chip-toggle chip-toggle--accent ${p.mode === 'rose' ? 'is-on' : ''}" data-mode="rose">Rhodonea Rose</button>
+      <button class="chip-toggle chip-toggle--accent ${p.mode === 'epicycles' ? 'is-on' : ''}" data-mode="epicycles">Fourier Epicycles</button>
+      <button class="chip-toggle ${p.blinkPulsesEnabled ? 'is-on' : ''}" data-action="toggle-pulses">Blink Pulses</button>
+      ${
+        p.mode === 'epicycles'
+          ? `<button class="chip-toggle" data-action="preset-trefoil">Trefoil</button>
+             <button class="chip-toggle" data-action="preset-lemniscate">Infinity ∞</button>
+             <button class="chip-toggle" data-action="clear-epicycles">Clear</button>`
+          : ''
+      }
+    `;
+  }
+}
+
+function bootstrap(): void {
+  const ui = mountLayout();
+  renderSubbar(ui.subbar);
+
+  // Tab switching
+  ui.tabButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.tab as TabId;
+      state.activeTab = next;
+      ui.tabButtons.forEach((b) => b.classList.toggle('is-active', b === btn));
+      renderSubbar(ui.subbar);
+    });
+  });
+
+  // Camera opacity slider
+  ui.opacitySlider.addEventListener('input', () => {
+    const v = Number(ui.opacitySlider.value);
+    state.cameraOpacity = v / 100;
+    ui.opacityVal.textContent = `${v}%`;
+  });
+
+  // Pure Geometry blackout toggle
+  ui.pureToggle.addEventListener('click', () => {
+    state.pureGeometry = !state.pureGeometry;
+    ui.pureToggle.classList.toggle('is-on', state.pureGeometry);
+    ui.pureToggle.setAttribute('aria-pressed', String(state.pureGeometry));
+    ui.opacitySlider.disabled = state.pureGeometry;
+    ui.opacityVal.textContent = state.pureGeometry
+      ? '0%'
+      : `${Math.round(state.cameraOpacity * 100)}%`;
+  });
+
+  // Subbar delegation
+  ui.subbar.addEventListener('click', (ev) => {
+    const target = (ev.target as HTMLElement).closest('button');
+    if (!target) return;
+
+    const geoKey = target.dataset.geo as keyof AppState['geometryLayers'] | undefined;
+    if (geoKey) {
+      state.geometryLayers[geoKey] = !state.geometryLayers[geoKey];
+      renderSubbar(ui.subbar);
+      return;
+    }
+
+    const mode = target.dataset.mode as PlaygroundMode | undefined;
+    if (mode) {
+      state.playground.mode = mode;
+      renderSubbar(ui.subbar);
+      return;
+    }
+
+    const action = target.dataset.action;
+    if (action === 'toggle-grid') {
+      state.showGrid = !state.showGrid;
+      renderSubbar(ui.subbar);
+    } else if (action === 'reset-blinks') {
+      metrics.resetBlinks();
+    } else if (action === 'toggle-pulses') {
+      state.playground.blinkPulsesEnabled = !state.playground.blinkPulsesEnabled;
+      renderSubbar(ui.subbar);
+    } else if (action === 'preset-trefoil') {
+      renderer.playground.loadPreset('trefoil');
+    } else if (action === 'preset-lemniscate') {
+      renderer.playground.loadPreset('lemniscate');
+    } else if (action === 'clear-epicycles') {
+      renderer.playground.clearEpicycles();
+    }
+  });
+
+  // Keyboard shortcuts: 1/2/3 tabs, B for Pure Geometry blackout
+  window.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.key === '1') ui.tabButtons[0]?.click();
+    else if (e.key === '2') ui.tabButtons[1]?.click();
+    else if (e.key === '3') ui.tabButtons[2]?.click();
+    else if (e.key.toLowerCase() === 'b') ui.pureToggle.click();
+  });
+
+  let running = false;
+  let lastFrameMs = performance.now();
+  let smoothFps = 60;
+
+  let latestFrame: TelemetryFrame = {
+    timestamp: lastFrameMs,
+    fps: 60,
+    face: metrics.updateFace(undefined, undefined, lastFrameMs),
+    hands: [],
+    motion: { kineticEnergy: 0, dominantAngleDeg: 0, activeCells: 0, vectors: [] },
+  };
+
+  // Initial static equations plate so right panel is never blank before camera init
+  inspector.update(
+    ui.inspectorScroll,
+    latestFrame,
+    state,
+    renderer.playground.liveLissajous,
+    renderer.playground.liveRose
+  );
+
+  const loop = (nowMs: number) => {
+    if (!running) return;
+
+    const dt = Math.max(1, nowMs - lastFrameMs);
+    lastFrameMs = nowMs;
+    smoothFps = smoothFps * 0.9 + (1000 / dt) * 0.1;
+
+    const vision = tracker.detect(ui.video, nowMs, state.mirrorVideo);
+    const motion = opticalFlow.compute(ui.video, state.mirrorVideo);
+
+    if (vision) {
+      const face = metrics.updateFace(
+        vision.faceLandmarks,
+        vision.faceMatrix,
+        nowMs,
+        (leftEye, rightEye) => {
+          state.playground.blinkPhaseStep += 1;
+          renderer.playground.spawnBlinkPulse(leftEye, rightEye, nowMs);
+        }
+      );
+      const hands = metrics.updateHands(vision.handsLandmarks, vision.handedness, nowMs);
+
+      latestFrame = {
+        timestamp: nowMs,
+        fps: smoothFps,
+        face,
+        hands,
+        motion,
+      };
+    } else {
+      latestFrame = {
+        ...latestFrame,
+        timestamp: nowMs,
+        fps: smoothFps,
+        motion,
+      };
+    }
+
+    renderer.render(ui.canvas, ui.video, latestFrame, state);
+    inspector.update(
+      ui.inspectorScroll,
+      latestFrame,
+      state,
+      renderer.playground.liveLissajous,
+      renderer.playground.liveRose
+    );
+
+    requestAnimationFrame(loop);
+  };
+
+  ui.initBtn.addEventListener('click', async () => {
+    ui.initBtn.disabled = true;
+    ui.statusEl.classList.remove('is-error');
+    ui.statusEl.textContent = 'Requesting camera permission…';
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Camera API unavailable. Open Axioma over localhost or HTTPS.');
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+
+      ui.video.srcObject = stream;
+      await ui.video.play();
+
+      await tracker.init((msg) => {
+        ui.statusEl.textContent = msg;
+      });
+
+      ui.gate.classList.add('is-hidden');
+      running = true;
+      lastFrameMs = performance.now();
+      requestAnimationFrame(loop);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to initialize camera or vision models.';
+      ui.statusEl.classList.add('is-error');
+      ui.statusEl.textContent = `Error: ${message}`;
+      ui.initBtn.disabled = false;
+    }
+  });
+}
+
+bootstrap();
