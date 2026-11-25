@@ -552,3 +552,24 @@ input[type='range'].precision-slider::-webkit-slider-thumb:hover {
     display: none;
   }
 }
+
+.object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.object-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  background: rgba(12, 13, 14, 0.45);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+}
+
+.object-row__pat {
+  color: var(--ochre);
+}

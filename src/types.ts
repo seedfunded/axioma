@@ -11,6 +11,14 @@ export interface Vec3 {
   z: number;
 }
 
+export interface VideoViewport {
+  dx: number;
+  dy: number;
+  drawW: number;
+  drawH: number;
+  aspect: number;
+}
+
 export interface BlinkPulse {
   x: number;
   y: number;
@@ -24,11 +32,35 @@ export interface HandMetrics {
   palmCenter: Vec2;
   indexTip: Vec2;
   thumbTip: Vec2;
-  pinchDistance: number;       // normalized 0..1
+  pinchDistance: number;       // aspect-corrected normalized distance
   velocity: number;            // normalized units/sec
   acceleration: number;        // normalized units/sec^2
   indexJointAngleDeg: number;  // degrees via dot product
   landmarks: Vec3[];
+}
+
+export interface ArmPoseMetrics {
+  detected: boolean;
+  leftElbowAngleDeg: number | null;
+  rightElbowAngleDeg: number | null;
+  shoulderTiltDeg: number;
+  landmarks: Vec3[];           // 33 MediaPipe Pose landmarks
+}
+
+export type ObjectPatternKind =
+  | 'golden-grid'
+  | 'phyllotaxis'
+  | 'honeycomb'
+  | 'platonic'
+  | 'vesica';
+
+export interface DetectedSceneObject {
+  id: string;
+  label: string;
+  score: number;
+  /** Normalized 0..1 box in mirrored video space */
+  box: { x: number; y: number; w: number; h: number };
+  pattern: ObjectPatternKind;
 }
 
 export interface FaceMetrics {
@@ -43,7 +75,7 @@ export interface FaceMetrics {
   pitchDeg: number;
   yawDeg: number;
   rollDeg: number;
-  goldenRatioScore: number;    // measured ratio (target phi = 1.618)
+  goldenRatioScore: number;    // aspect-corrected ratio (target phi = 1.618)
   goldenRatioDelta: number;    // |ratio - phi|
   leftEyeCenter: Vec2;
   rightEyeCenter: Vec2;
@@ -52,8 +84,8 @@ export interface FaceMetrics {
 }
 
 export interface FlowVector {
-  x: number;   // normalized 0..1
-  y: number;   // normalized 0..1
+  x: number;   // normalized 0..1 in video space
+  y: number;
   vx: number;
   vy: number;
   mag: number;
@@ -69,14 +101,18 @@ export interface MotionMetrics {
 export interface TelemetryFrame {
   timestamp: number;
   fps: number;
+  videoAspect: number;
   face: FaceMetrics;
   hands: HandMetrics[];
+  pose: ArmPoseMetrics;
+  objects: DetectedSceneObject[];
   motion: MotionMetrics;
 }
 
 export interface GeometryLayerOptions {
+  objectPatterns: boolean;
+  constellation: boolean;
   delaunay: boolean;
-  voronoi: boolean;
   goldenSpiral: boolean;
   vectorField: boolean;
   handTrails: boolean;
