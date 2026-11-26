@@ -261,113 +261,241 @@ export class SidebarMathVisuals {
     }
   }
 
+  // Exact precomputed 3D Golden Icosahedron & Dual Dodecahedron geometry (100% Euclidean exact)
+  private readonly icoVerts: [number, number, number][] = (() => {
+    const phi = (1 + Math.sqrt(5)) / 2;
+    const raw: [number, number, number][] = [
+      [0, 1, phi], [0, -1, phi], [0, 1, -phi], [0, -1, -phi],
+      [1, phi, 0], [-1, phi, 0], [1, -phi, 0], [-1, -phi, 0],
+      [phi, 0, 1], [-phi, 0, 1], [phi, 0, -1], [-phi, 0, -1],
+    ];
+    const inv = 1 / Math.hypot(1, phi);
+    return raw.map(([x, y, z]) => [x * inv, y * inv, z * inv]);
+  })();
+
+  private readonly icoEdges: [number, number][] = (() => {
+    const edges: [number, number][] = [];
+    const phi = (1 + Math.sqrt(5)) / 2;
+    const edgeLen = 2 / Math.hypot(1, phi);
+    for (let i = 0; i < this.icoVerts.length; i++) {
+      for (let j = i + 1; j < this.icoVerts.length; j++) {
+        const a = this.icoVerts[i];
+        const b = this.icoVerts[j];
+        const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        if (Math.abs(d - edgeLen) < 0.05) edges.push([i, j]);
+      }
+    }
+    return edges;
+  })();
+
+  private readonly dualDodeca: {
+    verts: [number, number, number][];
+    edges: [number, number][];
+  } = (() => {
+    // 20 exact faces of the icosahedron -> 20 exact dual dodecahedron vertices
+    const edgeSet = new Set(this.icoEdges.map(([a, b]) => `${a}-${b}`));
+    const hasEdge = (u: number, v: number) =>
+      edgeSet.has(u < v ? `${u}-${v}` : `${v}-${u}`);
+
+    const faces: [number, number, number][] = [];
+    const verts: [number, number, number][] = [];
+    const n = this.icoVerts.length;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        if (!hasEdge(i, j)) continue;
+        for (let k = j + 1; k < n; k++) {
+          if (hasEdge(i, k) && hasEdge(j, k)) {
+            faces.push([i, j, k]);
+            const a = this.icoVerts[i];
+            const b = this.icoVerts[j];
+            const c = this.icoVerts[k];
+            const mx = (a[0] + b[0] + c[0]) / 3;
+            const my = (a[1] + b[1] + c[1]) / 3;
+            const mz = (a[2] + b[2] + c[2]) / 3;
+            const len = Math.hypot(mx, my, mz);
+            verts.push([mx / len, my / len, mz / len]);
+          }
+        }
+      }
+    }
+
+    // Two dual vertices share an edge iff their icosahedron faces share 2 vertices
+    const edges: [number, number][] = [];
+    for (let a = 0; a < faces.length; a++) {
+      for (let b = a + 1; b < faces.length; b++) {
+        let shared = 0;
+        for (const v of faces[a]) {
+          if (faces[b].includes(v)) shared++;
+        }
+        if (shared === 2) edges.push([a, b]);
+      }
+    }
+    return { verts, edges };
+  })();
+
+  private smoothPitch = 0;
+  private smoothYaw = 0;
+  private smoothRoll = 0;
+
   /**
-   * Geometry Tab: Live Vogel Phyllotaxis & Interlocking Fibonacci Parastichy Specimen.
-   * Plots 144 exact Vogel florets (r_n = c*sqrt(n), θ_n = n*α) with interlocking 8-arm & 13-arm
-   * Fibonacci parastichy spirals that respond subtly to live head yaw / hand kinematics.
+   * Geometry Tab: Live 3D Golden Icosahedron & Nested Dual Dodecahedron Sculpture.
+   * Driven in real time by the user's 3D SO(3) head pose (pitch, yaw, roll) + hand pinch dual-morphism,
+   * with perspective depth-sorted hidden-line rendering and a real-time orthographic floor shadow.
    */
   private drawPhyllotaxisParastichySpecimen(frame: TelemetryFrame): void {
     const ctx = this.geoCtx;
     const { w, h } = this.prepareCanvas(this.geometryCanvas, ctx, 380, 232);
     const tSec = frame.timestamp * 0.001;
 
-    const goldenAngleDeg = 137.507764;
-    const yawDelta = frame.face.detected ? Math.max(-0.42, Math.min(0.42, frame.face.yawDeg * 0.012)) : Math.sin(tSec * 0.45) * 0.22;
-    const alphaDeg = goldenAngleDeg + yawDelta;
-    const alphaRad = (alphaDeg * Math.PI) / 180;
-    const slowSpin = tSec * 0.14;
+    // Smoothly couple to live 3D SO(3) head orientation + gentle orbital drift
+    const targetPitch = frame.face.detected ? (frame.face.pitchDeg * Math.PI) / 180 : 0.38;
+    const targetYaw = frame.face.detected ? (frame.face.yawDeg * Math.PI) / 180 : 0;
+    const targetRoll = frame.face.detected ? (frame.face.rollDeg * Math.PI) / 180 : 0;
+    this.smoothPitch += (targetPitch - this.smoothPitch) * 0.14;
+    this.smoothYaw += (targetYaw - this.smoothYaw) * 0.14;
+    this.smoothRoll += (targetRoll - this.smoothRoll) * 0.14;
+
+    const rx = this.smoothPitch * 1.15 + 0.34;
+    const ry = this.smoothYaw * 1.35 + tSec * 0.42;
+    const rz = this.smoothRoll * 0.85;
+
+    // Live hand pinch smoothly breathes the nested Dual Dodecahedron scale (0.618 -> 0.92)
+    const hand = frame.hands[0];
+    const dualScale = hand
+      ? 0.58 + Math.min(1, Math.max(0, (hand.pinchDistance - 0.04) / 0.24)) * 0.36
+      : 0.68 + Math.sin(tSec * 1.1) * 0.08;
 
     const cx = w * 0.5;
-    const cy = h * 0.5 + 4;
-    const maxR = Math.min(w * 0.43, h * 0.42);
-    const N = 144;
-    const c = maxR / Math.sqrt(N);
+    const cy = h * 0.44;
+    const R = Math.min(w * 0.34, h * 0.34);
+    const floorY = h - 28;
+    const camDist = 3.4;
 
+    const cX = Math.cos(rx), sX = Math.sin(rx);
+    const cY = Math.cos(ry), sY = Math.sin(ry);
+    const cZ = Math.cos(rz), sZ = Math.sin(rz);
+
+    const rot3D = ([x, y, z]: [number, number, number], scale = 1): [number, number, number] => {
+      const sx = x * scale, sy = y * scale, sz = z * scale;
+      // Ry -> Rx -> Rz exact SO(3) matrix composition
+      const x1 = sx * cY + sz * sY;
+      const z1 = -sx * sY + sz * cY;
+      const y2 = sy * cX - z1 * sX;
+      const z2 = sy * sX + z1 * cX;
+      const x3 = x1 * cZ - y2 * sZ;
+      const y3 = x1 * sZ + y2 * cZ;
+      return [x3, y3, z2];
+    };
+
+    const project = ([x, y, z]: [number, number, number]) => {
+      const persp = camDist / (camDist - z);
+      return {
+        x: cx + x * R * persp,
+        y: cy + y * R * persp,
+        z,
+        persp,
+      };
+    };
+
+    // 1. Subtle isometric gallery floor plane beneath the hovering sculpture
     ctx.strokeStyle = RULE;
-    ctx.lineWidth = 0.8;
-    for (const frac of [0.382, 0.618, 1.0]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
-    ctx.moveTo(cx - maxR - 10, cy);
-    ctx.lineTo(cx + maxR + 10, cy);
-    ctx.moveTo(cx, cy - maxR - 8);
-    ctx.lineTo(cx, cy + maxR + 8);
+    ctx.ellipse(cx, floorY, R * 1.08, R * 0.24, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - R * 1.2, floorY);
+    ctx.lineTo(cx + R * 1.2, floorY);
     ctx.stroke();
 
-    const pts: Vec2[] = [];
-    for (let n = 0; n < N; n++) {
-      const r = c * Math.sqrt(n);
-      const theta = n * alphaRad + slowSpin;
-      pts.push({
-        x: cx + r * Math.cos(theta),
-        y: cy + r * Math.sin(theta),
+    // Rotate both exact polyhedra
+    const icoRot = this.icoVerts.map((v) => rot3D(v, 1));
+    const icoProj = icoRot.map(project);
+    const dualRot = this.dualDodeca.verts.map((v) => rot3D(v, dualScale));
+    const dualProj = dualRot.map(project);
+
+    // 2. Real-time Orthographic Floor Shadow cast directly from the rotating 3D Icosahedron
+    ctx.strokeStyle = 'rgba(17, 17, 17, 0.10)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    for (const [a, b] of this.icoEdges) {
+      const pa = icoRot[a];
+      const pb = icoRot[b];
+      ctx.moveTo(cx + pa[0] * R * 0.92, floorY + pa[2] * R * 0.19);
+      ctx.lineTo(cx + pb[0] * R * 0.92, floorY + pb[2] * R * 0.19);
+    }
+    ctx.stroke();
+
+    // 3. Depth-sorted edges (back-to-front painter's order for crisp 3D spatial clarity)
+    type RenderEdge = {
+      ax: number; ay: number; bx: number; by: number;
+      zAvg: number; isDual: boolean;
+    };
+    const renderEdges: RenderEdge[] = [];
+
+    for (const [a, b] of this.icoEdges) {
+      const pa = icoProj[a];
+      const pb = icoProj[b];
+      renderEdges.push({
+        ax: pa.x, ay: pa.y, bx: pb.x, by: pb.y,
+        zAvg: (pa.z + pb.z) * 0.5,
+        isDual: false,
+      });
+    }
+    for (const [a, b] of this.dualDodeca.edges) {
+      const pa = dualProj[a];
+      const pb = dualProj[b];
+      renderEdges.push({
+        ax: pa.x, ay: pa.y, bx: pb.x, by: pb.y,
+        zAvg: (pa.z + pb.z) * 0.5,
+        isDual: true,
       });
     }
 
-    // 13-arm counter-clockwise Fibonacci parastichy lattice
-    ctx.strokeStyle = 'rgba(17, 17, 17, 0.14)';
-    ctx.lineWidth = 0.75;
-    ctx.beginPath();
-    for (let n = 1; n + 13 < N; n++) {
-      ctx.moveTo(pts[n].x, pts[n].y);
-      ctx.lineTo(pts[n + 13].x, pts[n + 13].y);
-    }
-    ctx.stroke();
+    renderEdges.sort((e1, e2) => e1.zAvg - e2.zAvg);
 
-    // 8-arm clockwise Fibonacci parastichy lattice
-    ctx.strokeStyle = 'rgba(17, 17, 17, 0.28)';
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    for (let n = 1; n + 8 < N; n++) {
-      ctx.moveTo(pts[n].x, pts[n].y);
-      ctx.lineTo(pts[n + 8].x, pts[n + 8].y);
-    }
-    ctx.stroke();
-
-    // Primary 21-step Fibonacci spiral arm in surgical vermilion
-    ctx.strokeStyle = SIGNAL;
-    ctx.lineWidth = 1.15;
-    ctx.beginPath();
-    let firstArm = true;
-    for (let n = 1; n < N; n += 21) {
-      if (firstArm) {
-        ctx.moveTo(pts[n].x, pts[n].y);
-        firstArm = false;
+    for (const e of renderEdges) {
+      const depth = Math.max(0, Math.min(1, (e.zAvg + 1) * 0.5)); // 0 = far back, 1 = front
+      if (e.isDual) {
+        ctx.strokeStyle = `rgba(212, 56, 26, ${(0.18 + depth * 0.68).toFixed(2)})`;
+        ctx.lineWidth = 0.65 + depth * 0.65;
+        ctx.setLineDash(depth < 0.42 ? [2, 2.5] : []);
       } else {
-        ctx.lineTo(pts[n].x, pts[n].y);
+        ctx.strokeStyle = `rgba(17, 17, 17, ${(0.14 + depth * 0.84).toFixed(2)})`;
+        ctx.lineWidth = 0.65 + depth * 0.95;
+        ctx.setLineDash(depth < 0.4 ? [2.5, 3] : []);
       }
-    }
-    ctx.stroke();
-
-    // Plot all 144 florets
-    for (let n = 1; n < N; n++) {
-      const isHighlight = n % 21 === 1;
-      const rad = isHighlight ? 2.4 : 1.15 + (n / N) * 1.15;
-      ctx.fillStyle = isHighlight ? SIGNAL : INK;
       ctx.beginPath();
-      ctx.arc(pts[n].x, pts[n].y, rad, 0, Math.PI * 2);
+      ctx.moveTo(e.ax, e.ay);
+      ctx.lineTo(e.bx, e.by);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // 4. Depth-weighted Icosahedron vertices (exact golden vertices)
+    for (const p of icoProj) {
+      const depth = Math.max(0, Math.min(1, (p.z + 1) * 0.5));
+      ctx.fillStyle = `rgba(17, 17, 17, ${(0.25 + depth * 0.75).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 1.3 + depth * 1.4, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Golden-angle sector indicator arc (137.508°) at core
-    const arcR = maxR * 0.24;
-    ctx.strokeStyle = SIGNAL;
-    ctx.lineWidth = 1.0;
-    ctx.beginPath();
-    ctx.arc(cx, cy, arcR, slowSpin, slowSpin + alphaRad);
-    ctx.stroke();
-
+    // 5. Crisp Swiss telemetry corner labels
     ctx.font = '400 9.5px "IBM Plex Mono", monospace';
     ctx.fillStyle = MUTED;
     ctx.textAlign = 'left';
-    ctx.fillText(`α = ${alphaDeg.toFixed(3)}°`, 4, 12);
-    ctx.fillText('F₈ · F₁₃ · F₂₁ PARASTICHY', 4, h - 6);
+    ctx.fillText('V=12  E=30  F=20  (χ=2)', 4, 12);
+    ctx.fillText(`DUAL SCALE  λ=${dualScale.toFixed(2)}`, 4, h - 5);
     ctx.textAlign = 'right';
-    ctx.fillText('φ = 1.61803', w - 4, 12);
-    ctx.fillText(`N = ${N}`, w - 4, h - 6);
+    ctx.fillText('φ = (1+√5)/2', w - 4, 12);
+    ctx.fillText(
+      frame.face.detected
+        ? `SO(3) ${frame.face.yawDeg.toFixed(0)}°`
+        : 'ORBITING',
+      w - 4,
+      h - 5
+    );
   }
 
   /**
