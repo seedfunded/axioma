@@ -132,6 +132,7 @@ export interface TelemetryFrame {
   entities: DetectedEntity[];
   counts: EntityCounts;
   motion: MotionMetrics;
+  bodyMask: HTMLCanvasElement | null;
 }
 
 export interface GeometryLayerOptions {

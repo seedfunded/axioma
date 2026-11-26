@@ -5,6 +5,7 @@ import {
   PoseLandmarker,
 } from '@mediapipe/tasks-vision';
 import type { DetectedEntity, EntityCounts, Vec3 } from '../types';
+import { BodyMaskEngine } from './bodyMaskEngine';
 import { EntityRecognitionEngine } from './entityEngine';
 import { SalientHeldObjectDetector } from './salientObject';
 
@@ -18,6 +19,7 @@ export interface VisionFrameResult {
   poseLandmarks?: Vec3[];
   entities: DetectedEntity[];
   counts: EntityCounts;
+  bodyMask: HTMLCanvasElement | null;
 }
 
 const WASM_CDN =
@@ -43,6 +45,7 @@ export class VisionTracker {
   private handLandmarker: HandLandmarker | null = null;
   private poseLandmarker: PoseLandmarker | null = null;
   private readonly entityEngine = new EntityRecognitionEngine();
+  private readonly bodyMaskEngine = new BodyMaskEngine();
   private readonly oralSampler = new SalientHeldObjectDetector();
 
   private lastVideoTime = -1;
@@ -72,6 +75,9 @@ export class VisionTracker {
     this.poseLandmarker = await this.createPoseLandmarker(vision, 'GPU').catch(
       () => this.createPoseLandmarker(vision, 'CPU')
     );
+
+    onProgress?.('Calibrating pixel-accurate body silhouette mask…');
+    await this.bodyMaskEngine.init(vision);
 
     onProgress?.('Calibrating dedicated neural entity census engine…');
     await this.entityEngine.init(vision);
@@ -119,7 +125,8 @@ export class VisionTracker {
     video: HTMLVideoElement,
     nowMs: number,
     mirror: boolean,
-    detectEntities: boolean
+    detectEntities: boolean,
+    computeBodyMask: boolean
   ): VisionFrameResult | null {
     if (!this.ready || !this.faceLandmarker || !this.handLandmarker) return null;
     if (video.readyState < 2 || video.videoWidth === 0) return null;
@@ -187,6 +194,10 @@ export class VisionTracker {
           counts: { humans: hasPrimaryHuman ? 1 : 0, objects: 0, animals: 0 },
         };
 
+    const bodyMask = computeBodyMask
+      ? this.bodyMaskEngine.update(video, nowMs, mirror)
+      : null;
+
     return {
       faceLandmarks,
       faceMatrix,
@@ -197,6 +208,7 @@ export class VisionTracker {
       poseLandmarks,
       entities: census.entities,
       counts: census.counts,
+      bodyMask,
     };
   }
 
@@ -205,6 +217,7 @@ export class VisionTracker {
     this.handLandmarker?.close();
     this.poseLandmarker?.close();
     this.entityEngine.dispose();
+    this.bodyMaskEngine.dispose();
     this.faceLandmarker = null;
     this.handLandmarker = null;
     this.poseLandmarker = null;

@@ -10,7 +10,7 @@ import { PHI } from '../math/metrics';
 import {
   drawAlignedMobiusStrip,
   drawContinuousSquareSpiral,
-  drawNeckFacetGrid,
+  drawNeckHyperbolicFiligree,
   drawStackedInfinityTriangles,
   drawTrefoilKnot,
 } from './mathSculptures';
@@ -44,6 +44,15 @@ interface ConstellationNode {
 
 export class GeometryLayerRenderer {
   private trails: TrailPoint[][] = [[], []];
+  private maskBuffer: HTMLCanvasElement;
+  private maskBufCtx: CanvasRenderingContext2D;
+
+  constructor() {
+    this.maskBuffer = document.createElement('canvas');
+    const ctx = this.maskBuffer.getContext('2d');
+    if (!ctx) throw new Error('Unable to create offscreen buffer for masked body geometry');
+    this.maskBufCtx = ctx;
+  }
 
   private projX(nx: number, vp: VideoViewport): number {
     return vp.dx + nx * vp.drawW;
@@ -180,14 +189,8 @@ export class GeometryLayerRenderer {
   }
 
   /**
-   * Full-body & full-arm pose-locked mathematical sculpture ensemble:
-   * - Neck (exact chin <-> shoulder midpoint): Stretched 3D Parametric Möbius Strip
-   *   wrapping cleanly around the neck in any head/body posture.
-   * - Chest (full upper/mid torso): Generous 3D Small Stellated Dodecahedron {5/2, 5}
-   *   covering the entire chest below the neck collar.
-   * - Upper Arms: Bone-aligned Continuous Square Spirals.
-   * - Elbows: Pose-aligned 3D Trefoil Torus Knots (2, 3).
-   * - Forearms: Elongated 3D Möbius Ribbons bridging to Palm Mandalas.
+   * Silhouette-masked Neck Hyperbolic Filigree + Full-Torso Stacked Infinity Triangles
+   * + Pose-Locked Arm Square Spirals, Elbow Trefoil Knots, and Forearm Möbius Ribbons.
    */
   private drawBodySacredGeometry(
     ctx: CanvasRenderingContext2D,
@@ -202,6 +205,11 @@ export class GeometryLayerRenderer {
       if (!p || p.x < -0.25 || p.x > 1.25 || p.y < -0.25 || p.y > 1.35) return null;
       return { x: this.projX(p.x, vp), y: this.projY(p.y, vp) };
     };
+    const inViewport = (i: number): Vec2 | null => {
+      const p = lm[i];
+      if (!p || p.x < 0.02 || p.x > 0.98 || p.y < 0.02 || p.y > 0.96) return null;
+      return { x: this.projX(p.x, vp), y: this.projY(p.y, vp) };
+    };
 
     const sL = ok(11);
     const sR = ok(12);
@@ -209,32 +217,23 @@ export class GeometryLayerRenderer {
     const eR = ok(14);
     const wL = ok(15);
     const wR = ok(16);
-    const hL = ok(23);
-    const hR = ok(24);
+    // Only use hip landmarks if BOTH are genuinely inside the webcam frame (prevents off-screen drift!)
+    const visHL = inViewport(23);
+    const visHR = inViewport(24);
     if (!sL || !sR) return;
 
     const shoulderW = Math.max(64, Math.hypot(sR.x - sL.x, sR.y - sL.y));
     const shMid: Vec2 = { x: (sL.x + sR.x) * 0.5, y: (sL.y + sR.y) * 0.5 };
     const shAngle = Math.atan2(sR.y - sL.y, sR.x - sL.x);
-
     const downX = -Math.sin(shAngle);
     const downY = Math.cos(shAngle);
-
-    const estHL: Vec2 = hL ?? {
-      x: sL.x + downX * shoulderW * 1.32,
-      y: sL.y + downY * shoulderW * 1.32,
-    };
-    const estHR: Vec2 = hR ?? {
-      x: sR.x + downX * shoulderW * 1.32,
-      y: sR.y + downY * shoulderW * 1.32,
-    };
 
     const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => ({
       x: a.x + (b.x - a.x) * t,
       y: a.y + (b.y - a.y) * t,
     });
 
-    // Independent Pose-driven neck anchor (works even when head is tilted back & face isn't detected!)
+    // Head base for independent neck span (works even when head tilts back)
     const pEarL = ok(7);
     const pEarR = ok(8);
     const pMouthL = ok(9);
@@ -260,16 +259,68 @@ export class GeometryLayerRenderer {
       };
     }
 
-    // Separate neck grid cleanly BELOW the face/chin (24% down from headBase -> shMid)
-    // and end cleanly right above the torso tessellation (96% down)
-    const neckStart = lerpPt(headBase, shMid, 0.24);
-    const neckEnd = lerpPt(headBase, shMid, 0.96);
-
+    const neckStart = lerpPt(headBase, shMid, 0.22);
+    const neckEnd = lerpPt(headBase, shMid, 0.98);
     const headRollRad = frame.face.detected ? (frame.face.rollDeg * Math.PI) / 180 : shAngle;
     const headYawRad = frame.face.detected ? (frame.face.yawDeg * Math.PI) / 180 : 0;
     const shoulderZDiff = (lm[12]?.z ?? 0) - (lm[11]?.z ?? 0);
 
-    // 0. Delicate structural alignment chords for arms only
+    // ── PASS 1: Pixel-Masked Neck Hyperbolic Filigree + Full-Torso Stacked Infinity Triangles ─
+    const logicalW = Math.max(1, Math.round(ctx.canvas.getBoundingClientRect().width));
+    const logicalH = Math.max(1, Math.round(ctx.canvas.getBoundingClientRect().height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const bufW = Math.max(1, Math.floor(logicalW * dpr));
+    const bufH = Math.max(1, Math.floor(logicalH * dpr));
+
+    if (this.maskBuffer.width !== bufW || this.maskBuffer.height !== bufH) {
+      this.maskBuffer.width = bufW;
+      this.maskBuffer.height = bufH;
+    }
+
+    const bctx = this.maskBufCtx;
+    bctx.save();
+    bctx.setTransform(1, 0, 0, 1, 0, 0);
+    bctx.clearRect(0, 0, bufW, bufH);
+    bctx.scale(dpr, dpr);
+
+    // Draw neck Hyperbolic Guilloché Filigree & full-torso Stacked Infinity Triangles onto offscreen buffer
+    drawNeckHyperbolicFiligree(
+      bctx,
+      neckStart,
+      neckEnd,
+      shoulderW,
+      shAngle,
+      headRollRad,
+      headYawRad,
+      tSec
+    );
+
+    drawStackedInfinityTriangles(
+      bctx,
+      sL,
+      sR,
+      visHL,
+      visHR,
+      shoulderW,
+      shAngle,
+      shoulderZDiff,
+      frame.motion.kineticEnergy,
+      tSec,
+      !!frame.bodyMask
+    );
+
+    // Clip BOTH patterns pixel-perfectly to the live MediaPipe Selfie Segmentation body silhouette!
+    if (frame.bodyMask) {
+      bctx.globalCompositeOperation = 'destination-in';
+      bctx.drawImage(frame.bodyMask, vp.dx, vp.dy, vp.drawW, vp.drawH);
+      bctx.globalCompositeOperation = 'source-over';
+    }
+    bctx.restore();
+
+    // Composite the pixel-masked neck & torso geometry onto the main canvas
+    ctx.drawImage(this.maskBuffer, 0, 0, logicalW, logicalH);
+
+    // ── PASS 2: Pose-Locked Arm Sculptures (Spirals + Trefoil Knots + Forearm Möbius) ───────
     ctx.save();
     ctx.strokeStyle = 'rgba(200, 162, 90, 0.24)';
     ctx.lineWidth = 0.72;
@@ -283,23 +334,6 @@ export class GeometryLayerRenderer {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 1. NECK (Strictly Under Face & Curved with Posture/Yaw) — Biometric Neck Facet Grid
-    drawNeckFacetGrid(ctx, neckStart, neckEnd, shoulderW, shAngle, headRollRad, headYawRad);
-
-    // 2. FULL CHEST TO LOWER UPPER BODY — Posture-Adaptive Bilinear Stacked Infinity Triangles
-    drawStackedInfinityTriangles(
-      ctx,
-      sL,
-      sR,
-      estHL,
-      estHR,
-      shoulderW,
-      shoulderZDiff,
-      frame.motion.kineticEnergy,
-      tSec
-    );
-
-    // 3. Upper Arms (Shoulder -> Elbow) — Two Bone-Aligned Continuous Square Spirals per arm
     const drawUpperArmSpirals = (sh: Vec2, el: Vec2 | null, dir: number) => {
       if (!el) {
         drawContinuousSquareSpiral(ctx, sh.x, sh.y, shoulderW * 0.30, shAngle, tSec, dir);
@@ -317,7 +351,6 @@ export class GeometryLayerRenderer {
     drawUpperArmSpirals(sL, eL, 1);
     drawUpperArmSpirals(sR, eR, -1);
 
-    // 4. Elbows — Pose-Aligned 3D Trefoil Torus Knots (2, 3)
     const drawElbowKnot = (sh: Vec2, el: Vec2 | null, wr: Vec2 | null, phase: number) => {
       if (!el) return;
       const a1 = Math.atan2(sh.y - el.y, sh.x - el.x);
@@ -328,7 +361,6 @@ export class GeometryLayerRenderer {
     drawElbowKnot(sL, eL, wL, 0);
     drawElbowKnot(sR, eR, wR, Math.PI);
 
-    // 5. Forearms (Elbow -> Wrist) — Elongated Pose-Locked 3D Möbius Ribbons bridging to Hands
     const drawForearmRibbon = (el: Vec2 | null, wr: Vec2 | null, phaseShift: number) => {
       if (!el || !wr) return;
       const len = Math.hypot(wr.x - el.x, wr.y - el.y);
@@ -350,10 +382,6 @@ export class GeometryLayerRenderer {
     drawForearmRibbon(eR, wR, 1.8);
   }
 
-  /**
-   * Renders sacred radial mandalas & golden phyllotaxis spirals over each palm
-   * plus geometric fingertip diamonds (replacing skeleton lines in Geometry mode).
-   */
   private drawHandSacredMandalas(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
@@ -379,7 +407,6 @@ export class GeometryLayerRenderer {
           : 38;
 
       ctx.save();
-      // Concentric Fibonacci palm rings
       for (const mult of [1.0, 0.618, 0.382]) {
         ctx.strokeStyle = OBSIDIAN_HALO;
         ctx.lineWidth = 2.0;
@@ -392,7 +419,6 @@ export class GeometryLayerRenderer {
         ctx.stroke();
       }
 
-      // Rotating 5-fold golden pentagram inscribed in palm
       ctx.strokeStyle = 'rgba(200, 162, 90, 0.72)';
       ctx.lineWidth = 0.9;
       ctx.beginPath();
@@ -406,7 +432,6 @@ export class GeometryLayerRenderer {
       }
       ctx.stroke();
 
-      // Delicate geometric orbits at each fingertip
       for (const ti of tipIndices) {
         const p = hand.landmarks[ti];
         if (!p) continue;
@@ -428,10 +453,6 @@ export class GeometryLayerRenderer {
     }
   }
 
-  /**
-   * Renders a living concentric parabolic / vesica harmonic wave over the mouth
-   * whenever the mouth opens or the tongue is extended.
-   */
   private drawOralGeometry(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
@@ -450,16 +471,14 @@ export class GeometryLayerRenderer {
     const amp = m.isTongueOut ? mouthW * 0.72 : mouthW * (0.28 + m.mar * 0.5);
 
     ctx.save();
-    // Concentric parabolic arches mirroring tongue / oral curvature
     for (let k = 1; k <= 3; k++) {
       const wScale = 0.55 + k * 0.22;
       const hScale = amp * (0.45 + k * 0.26);
       const pulse = 1 + Math.sin(tSec * 4 - k) * 0.05;
 
-      ctx.strokeStyle =
-        m.isTongueOut
-          ? `rgba(217, 78, 42, ${(0.88 - k * 0.2).toFixed(2)})`
-          : `rgba(200, 162, 90, ${(0.75 - k * 0.18).toFixed(2)})`;
+      ctx.strokeStyle = m.isTongueOut
+        ? `rgba(217, 78, 42, ${(0.88 - k * 0.2).toFixed(2)})`
+        : `rgba(200, 162, 90, ${(0.75 - k * 0.18).toFixed(2)})`;
       ctx.lineWidth = 1.25 - k * 0.2;
       ctx.beginPath();
       ctx.moveTo(cx - mouthW * 0.5 * wScale, cy);
@@ -468,13 +487,11 @@ export class GeometryLayerRenderer {
     }
 
     if (m.isTongueOut) {
-      // Sacred vesica oval over extended tongue
       ctx.strokeStyle = IVORY;
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.ellipse(cx, cy + amp * 0.36, mouthW * 0.26, amp * 0.44, 0, 0, Math.PI * 2);
       ctx.stroke();
-
       this.drawMicroTag(ctx, cx - 44, cy + amp * 0.95 + 14, 'TONGUE · PARABOLIC ARCH', CARMINE);
     }
     ctx.restore();
@@ -548,13 +565,7 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private drawGoldenArmature(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number
-  ): void {
+  private drawGoldenArmature(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
     const phiInv = 1 / PHI;
     const gx1 = x + w * (1 - phiInv);
     const gx2 = x + w * phiInv;
@@ -585,13 +596,7 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private drawPhyllotaxis(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    radius: number,
-    tSec: number
-  ): void {
+  private drawPhyllotaxis(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number, tSec: number): void {
     const count = 44;
     const c = radius / Math.sqrt(count);
     ctx.save();
@@ -615,13 +620,7 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private drawSeedOfLife(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    radius: number,
-    tSec: number
-  ): void {
+  private drawSeedOfLife(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number, tSec: number): void {
     const subR = radius * 0.5;
     ctx.save();
     ctx.strokeStyle = 'rgba(239, 236, 228, 0.58)';
@@ -629,7 +628,6 @@ export class GeometryLayerRenderer {
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
-
     ctx.beginPath();
     ctx.arc(cx, cy, subR, 0, Math.PI * 2);
     ctx.stroke();
@@ -644,14 +642,7 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private drawHoneycomb(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    strokeStyle: string
-  ): void {
+  private drawHoneycomb(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, strokeStyle: string): void {
     const hexR = Math.max(12, Math.min(24, Math.min(w, h) * 0.12));
     const dx = hexR * 1.5;
     const dy = hexR * Math.sqrt(3);
@@ -682,13 +673,7 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private drawPlatonicWireframe(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    radius: number,
-    tSec: number
-  ): void {
+  private drawPlatonicWireframe(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number, tSec: number): void {
     const verts: [number, number, number][] = [
       [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
     ];
@@ -700,10 +685,8 @@ export class GeometryLayerRenderer {
 
     const ay = tSec * 0.55;
     const ax = 0.48 + Math.sin(tSec * 0.35) * 0.18;
-    const cosY = Math.cos(ay);
-    const sinY = Math.sin(ay);
-    const cosX = Math.cos(ax);
-    const sinX = Math.sin(ax);
+    const cosY = Math.cos(ay); const sinY = Math.sin(ay);
+    const cosX = Math.cos(ax); const sinX = Math.sin(ax);
 
     const projected = verts.map(([vx, vy, vz]) => {
       const x1 = vx * cosY - vz * sinY;
@@ -721,7 +704,6 @@ export class GeometryLayerRenderer {
       ctx.lineTo(projected[b][0], projected[b][1]);
     }
     ctx.stroke();
-
     ctx.strokeStyle = IVORY;
     ctx.lineWidth = 1.05;
     ctx.stroke();
@@ -735,11 +717,7 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private drawHarmonicConstellation(
-    ctx: CanvasRenderingContext2D,
-    vp: VideoViewport,
-    frame: TelemetryFrame
-  ): void {
+  private drawHarmonicConstellation(ctx: CanvasRenderingContext2D, vp: VideoViewport, frame: TelemetryFrame): void {
     const nodes: ConstellationNode[] = [];
 
     if (frame.face.detected && frame.face.faceBounds) {
@@ -838,11 +816,7 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private drawVectorField(
-    ctx: CanvasRenderingContext2D,
-    vp: VideoViewport,
-    frame: TelemetryFrame
-  ): void {
+  private drawVectorField(ctx: CanvasRenderingContext2D, vp: VideoViewport, frame: TelemetryFrame): void {
     ctx.save();
     for (const v of frame.motion.vectors) {
       const px = this.projX(v.x, vp);
@@ -930,11 +904,7 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private updateAndDrawTrails(
-    ctx: CanvasRenderingContext2D,
-    vp: VideoViewport,
-    frame: TelemetryFrame
-  ): void {
+  private updateAndDrawTrails(ctx: CanvasRenderingContext2D, vp: VideoViewport, frame: TelemetryFrame): void {
     const now = frame.timestamp;
     const maxAge = 1500;
 

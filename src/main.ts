@@ -251,6 +251,7 @@ function bootstrap(): void {
     entities: [],
     counts: { humans: 0, objects: 0, animals: 0 },
     motion: { kineticEnergy: 0, dominantAngleDeg: 0, activeCells: 0, vectors: [] },
+    bodyMask: null,
   };
 
   inspector.update(
@@ -275,8 +276,16 @@ function bootstrap(): void {
 
     const detectEntities =
       state.activeTab === 'equations' || state.activeTab === 'geometry';
+    const computeBodyMask =
+      state.activeTab === 'geometry' && state.geometryLayers.bodyPatterns;
 
-    const vision = tracker.detect(ui.video, nowMs, state.mirrorVideo, detectEntities);
+    const vision = tracker.detect(
+      ui.video,
+      nowMs,
+      state.mirrorVideo,
+      detectEntities,
+      computeBodyMask
+    );
     const motion = opticalFlow.compute(ui.video, state.mirrorVideo);
 
     if (vision) {
@@ -310,6 +319,7 @@ function bootstrap(): void {
         entities: vision.entities,
         counts: vision.counts,
         motion,
+        bodyMask: vision.bodyMask,
       };
     } else {
       latestFrame = {

@@ -52,9 +52,6 @@ for (let i = 0; i < SSD_VERTS.length; i++) {
   }
 }
 
-/**
- * 1. True 3D Small Stellated Dodecahedron {5/2, 5}
- */
 export function drawStellatedDodecahedron(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -77,7 +74,6 @@ export function drawStellatedDodecahedron(
 
   ctx.save();
   ctx.lineCap = 'round';
-
   ctx.strokeStyle = 'rgba(200, 162, 90, 0.32)';
   ctx.lineWidth = 0.75;
   ctx.beginPath();
@@ -99,7 +95,6 @@ export function drawStellatedDodecahedron(
   ctx.strokeStyle = HALO;
   ctx.lineWidth = 2.2;
   ctx.stroke();
-
   ctx.strokeStyle = 'rgba(239, 236, 228, 0.88)';
   ctx.lineWidth = 1.0;
   ctx.stroke();
@@ -114,9 +109,6 @@ export function drawStellatedDodecahedron(
   ctx.restore();
 }
 
-/**
- * 2. Pose-Locked 3D Parametric Möbius Strip
- */
 export function drawAlignedMobiusStrip(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -156,7 +148,6 @@ export function drawAlignedMobiusStrip(
 
   ctx.save();
   ctx.lineCap = 'round';
-
   ctx.strokeStyle = 'rgba(92, 155, 138, 0.40)';
   ctx.lineWidth = 0.72;
   ctx.beginPath();
@@ -201,9 +192,6 @@ export function drawAlignedMobiusStrip(
   ctx.restore();
 }
 
-/**
- * 3. Bone-Aligned Continuous Square Spiral (Whirling Nested Squares)
- */
 export function drawContinuousSquareSpiral(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -230,7 +218,6 @@ export function drawContinuousSquareSpiral(
 
     ctx.save();
     ctx.rotate(angle);
-
     ctx.beginPath();
     ctx.rect(-half, -half, size, size);
 
@@ -263,9 +250,6 @@ export function drawContinuousSquareSpiral(
   ctx.restore();
 }
 
-/**
- * 4. Pose-Aligned 3D Trefoil Torus Knot (2, 3)
- */
 export function drawTrefoilKnot(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -291,7 +275,6 @@ export function drawTrefoilKnot(
 
   ctx.save();
   ctx.lineCap = 'round';
-
   ctx.strokeStyle = 'rgba(200, 162, 90, 0.34)';
   ctx.lineWidth = 0.65;
   ctx.beginPath();
@@ -326,83 +309,80 @@ export function drawTrefoilKnot(
 }
 
 /**
- * 5. Posture-Adaptive Full-Torso Stacked Infinity Triangle Tessellation
- *    Uses live 4-corner bilinear UV surface mapping (TL, TR, BL, BR) + 3D shoulder
- *    depth foreshortening (zDiff) so the entire stacked triangle tessellation shears,
- *    tilts, twists in 3D perspective, and clings to the user's torso in any posture.
+ * 5. Silhouette-Adaptive Full-Torso Stacked Infinity Triangle Tessellation
+ *    Uses rock-solid visible shoulder projection (never drifts from off-screen hip
+ *    hallucinations!) with generous full-body width, then is pixel-masked by
+ *    BodyMaskEngine so every single stacked Infinity Triangle clings edge-to-edge
+ *    across the user's real chest & torso in any posture.
  */
 export function drawStackedInfinityTriangles(
   ctx: CanvasRenderingContext2D,
   sL: { x: number; y: number },
   sR: { x: number; y: number },
-  hL: { x: number; y: number },
-  hR: { x: number; y: number },
+  visibleHL: { x: number; y: number } | null,
+  visibleHR: { x: number; y: number } | null,
   shoulderW: number,
+  shAngle: number,
   shoulderZDiff: number,
   motionEnergy: number,
-  tSec: number
+  tSec: number,
+  hasBodyMask: boolean
 ): void {
   const lerp2 = (a: { x: number; y: number }, b: { x: number; y: number }, t: number) => ({
     x: a.x + (b.x - a.x) * t,
     y: a.y + (b.y - a.y) * t,
   });
 
-  // Top edge starts cleanly below the neck facet grid (8% down from shoulder line)
-  const topLeft = lerp2(lerp2(sL, sR, 0.06), hL, 0.08);
-  const topRight = lerp2(lerp2(sR, sL, 0.06), hR, 0.08);
-  const botLeft = lerp2(hL, hR, 0.05);
-  const botRight = lerp2(hR, hL, 0.05);
+  const downX = -Math.sin(shAngle);
+  const downY = Math.cos(shAngle);
 
-  const yawWarp = Math.max(-0.35, Math.min(0.35, shoulderZDiff * 1.4));
+  // Only trust hips if BOTH hips are genuinely visible inside frame;
+  // otherwise project cleanly down along the torso spine so raising an arm never warps the grid!
+  const torsoDepth = shoulderW * 1.65;
+  const hL = visibleHL && visibleHR ? visibleHL : { x: sL.x + downX * torsoDepth, y: sL.y + downY * torsoDepth };
+  const hR = visibleHL && visibleHR ? visibleHR : { x: sR.x + downX * torsoDepth, y: sR.y + downY * torsoDepth };
+
+  // Generous full-width quad (when bodyMask is active, overscan slightly so the live
+  // pixel silhouette clips it cleanly right to the real edges of the user's shirt!)
+  const padSide = hasBodyMask ? -0.10 : 0.04;
+  const topLeft = lerp2(lerp2(sL, sR, padSide), hL, 0.05);
+  const topRight = lerp2(lerp2(sR, sL, padSide), hR, 0.05);
+  const botLeft = lerp2(hL, hR, padSide);
+  const botRight = lerp2(hR, hL, padSide);
+
+  const yawWarp = Math.max(-0.28, Math.min(0.28, shoulderZDiff * 1.1));
 
   const mapUV = (uRaw: number, v: number) => {
-    const u = Math.max(-0.08, Math.min(1.08, uRaw + yawWarp * uRaw * (1 - uRaw)));
-    const ribFlare = Math.sin(v * Math.PI) * 0.04;
-    const uFlared = 0.5 + (u - 0.5) * (1 + ribFlare);
-
-    const top = lerp2(topLeft, topRight, uFlared);
-    const bot = lerp2(botLeft, botRight, uFlared);
+    const u = uRaw + yawWarp * uRaw * (1 - uRaw);
+    const top = lerp2(topLeft, topRight, u);
+    const bot = lerp2(botLeft, botRight, u);
     return lerp2(top, bot, v);
   };
 
   ctx.save();
   ctx.beginPath();
-  const topSteps = 10;
-  for (let i = 0; i <= topSteps; i++) {
-    const p = mapUV(i / topSteps, 0);
+  const bSteps = 10;
+  for (let i = 0; i <= bSteps; i++) {
+    const p = mapUV(i / bSteps, 0);
     if (i === 0) ctx.moveTo(p.x, p.y);
     else ctx.lineTo(p.x, p.y);
   }
-  for (let i = 1; i <= topSteps; i++) {
-    const p = mapUV(1, i / topSteps);
-    ctx.lineTo(p.x, p.y);
-  }
-  for (let i = topSteps - 1; i >= 0; i--) {
-    const p = mapUV(i / topSteps, 1);
-    ctx.lineTo(p.x, p.y);
-  }
-  for (let i = topSteps - 1; i >= 0; i--) {
-    const p = mapUV(0, i / topSteps);
-    ctx.lineTo(p.x, p.y);
-  }
+  for (let i = 1; i <= bSteps; i++) ctx.lineTo(mapUV(1, i / bSteps).x, mapUV(1, i / bSteps).y);
+  for (let i = bSteps - 1; i >= 0; i--) ctx.lineTo(mapUV(i / bSteps, 1).x, mapUV(i / bSteps, 1).y);
+  for (let i = bSteps - 1; i >= 0; i--) ctx.lineTo(mapUV(0, i / bSteps).x, mapUV(0, i / bSteps).y);
   ctx.closePath();
-
-  ctx.strokeStyle = 'rgba(200, 162, 90, 0.36)';
-  ctx.lineWidth = 0.85;
-  ctx.stroke();
-
   ctx.clip();
 
   const torsoH = Math.max(
-    shoulderW * 0.9,
+    shoulderW * 1.1,
     Math.hypot(
       (botLeft.x + botRight.x) * 0.5 - (topLeft.x + topRight.x) * 0.5,
       (botLeft.y + botRight.y) * 0.5 - (topLeft.y + topRight.y) * 0.5
     )
   );
-  const cols = 4;
+  const cols = 5;
   const du = 1 / cols;
-  const rows = Math.max(4, Math.round((torsoH / Math.max(40, shoulderW)) * cols * 1.15));
+  const rows = Math.max(5, Math.round((torsoH / Math.max(40, shoulderW)) * cols * 1.05));
   const dv = 1 / rows;
 
   const layers = 7;
@@ -419,8 +399,8 @@ export function drawStackedInfinityTriangles(
     phaseOffset: number
   ) => {
     const frac = Math.max(
-      0.08,
-      Math.min(0.24, 0.145 + Math.sin(tSec * 0.9 + phaseOffset) * 0.015 + (1 - shrink) * 0.12)
+      0.09,
+      Math.min(0.23, 0.145 + Math.sin(tSec * 0.9 + phaseOffset) * 0.015 + (1 - shrink) * 0.1)
     );
     let p0 = A;
     let p1 = B;
@@ -436,20 +416,20 @@ export function drawStackedInfinityTriangles(
 
       if (l === 0) {
         ctx.strokeStyle = HALO;
-        ctx.lineWidth = 1.65;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.strokeStyle = 'rgba(239, 236, 228, 0.74)';
-        ctx.lineWidth = 0.82;
+        ctx.lineWidth = 0.8;
         ctx.stroke();
       } else if (l % 2 === 0) {
-        const alpha = (0.66 - t * 0.36).toFixed(2);
+        const alpha = (0.68 - t * 0.36).toFixed(2);
         ctx.strokeStyle = `rgba(200, 162, 90, ${alpha})`;
-        ctx.lineWidth = 0.72 - t * 0.2;
+        ctx.lineWidth = 0.72 - t * 0.18;
         ctx.stroke();
       } else {
         const alpha = (0.58 - t * 0.34).toFixed(2);
         ctx.strokeStyle = `rgba(239, 236, 228, ${alpha})`;
-        ctx.lineWidth = 0.65 - t * 0.2;
+        ctx.lineWidth = 0.64 - t * 0.18;
         ctx.stroke();
       }
 
@@ -473,15 +453,20 @@ export function drawStackedInfinityTriangles(
       const uMid = uLeft + du * 0.5;
       const uRight = uLeft + du;
 
-      const upA = mapUV(uMid, v0);
-      const upB = mapUV(uRight, v1);
-      const upC = mapUV(uLeft, v1);
-      drawDeformedInfinityTri(upA, upB, upC, 1, row * 0.4 + col * 0.3);
-
-      const dnA = mapUV(uMid, v0);
-      const dnB = mapUV(uMid + du, v0);
-      const dnC = mapUV(uRight, v1);
-      drawDeformedInfinityTri(dnA, dnB, dnC, -1, row * 0.4 + col * 0.3 + 1.2);
+      drawDeformedInfinityTri(
+        mapUV(uMid, v0),
+        mapUV(uRight, v1),
+        mapUV(uLeft, v1),
+        1,
+        row * 0.4 + col * 0.3
+      );
+      drawDeformedInfinityTri(
+        mapUV(uMid, v0),
+        mapUV(uMid + du, v0),
+        mapUV(uRight, v1),
+        -1,
+        row * 0.4 + col * 0.3 + 1.2
+      );
     }
   }
 
@@ -489,27 +474,27 @@ export function drawStackedInfinityTriangles(
 }
 
 /**
- * 6. Posture-Adaptive Low-Poly Biometric Neck Facet Grid
- *    Cleanly separated below the chin/face (zero overlap with Face Web or Golden Spiral),
- *    following a smooth curved Bezier spine from the jaw/neck top to the sternal notch
- *    with live 3D head-yaw perspective shift so the neck grid bends and twists organically
- *    with every neck and posture movement.
+ * 6. Complex Neck Hyperbolic Paraboloid & Guilloché Filigree Loom
+ *    Replaces the stiff triangle grid with an ultra-refined woven hyperbolic string-art
+ *    lattice + interlaced harmonic Guilloché wave bands that bend smoothly along the
+ *    live neck spine and clip pixel-perfectly to the user's real neck via BodyMaskEngine.
  */
-export function drawNeckFacetGrid(
+export function drawNeckHyperbolicFiligree(
   ctx: CanvasRenderingContext2D,
   neckTop: { x: number; y: number },
   neckBot: { x: number; y: number },
   shoulderW: number,
   shAngle: number,
   headRollRad: number,
-  headYawRad: number
+  headYawRad: number,
+  tSec: number
 ): void {
-  const vecX = neckBot.x - neckTop.x;
-  const vecY = neckBot.y - neckTop.y;
-  const rawLen = Math.hypot(vecX, vecY);
-  if (rawLen < 12) return;
+  const dx = neckBot.x - neckTop.x;
+  const dy = neckBot.y - neckTop.y;
+  const neckLen = Math.hypot(dx, dy);
+  if (neckLen < 14) return;
 
-  const ctrlX = (neckTop.x + neckBot.x) * 0.5 - Math.sin(headRollRad) * rawLen * 0.14;
+  const ctrlX = (neckTop.x + neckBot.x) * 0.5 - Math.sin(headRollRad) * neckLen * 0.14;
   const ctrlY = (neckTop.y + neckBot.y) * 0.5;
 
   const evalSpine = (t: number) => {
@@ -520,15 +505,15 @@ export function drawNeckFacetGrid(
     };
   };
 
-  const evalNormal = (t: number) => {
+  const evalRight = (t: number) => {
     const eps = 0.02;
     const a = evalSpine(Math.max(0, t - eps));
     const b = evalSpine(Math.min(1, t + eps));
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const l = Math.max(1e-4, Math.hypot(dx, dy));
-    const nx = dy / l;
-    const ny = -dx / l;
+    const vx = b.x - a.x;
+    const vy = b.y - a.y;
+    const l = Math.max(1e-4, Math.hypot(vx, vy));
+    const nx = vy / l;
+    const ny = -vx / l;
     const sRx = Math.cos(shAngle);
     const sRy = Math.sin(shAngle);
     const blend = t * 0.45;
@@ -538,77 +523,71 @@ export function drawNeckFacetGrid(
     return { x: rx / rl, y: ry / rl };
   };
 
-  const yawShift = Math.max(-0.42, Math.min(0.42, Math.sin(headYawRad) * 0.55));
-  const neckHalfWBase = shoulderW * 0.145;
+  const yawShift = Math.max(-0.35, Math.min(0.35, Math.sin(headYawRad) * 0.45));
+  const baseHalfW = shoulderW * 0.24;
 
-  const pt = (t: number, sideNorm: number) => {
-    const c = evalSpine(t);
-    const n = evalNormal(t);
-    const flare = t < 0.7 ? 1.0 + t * 0.12 : 1.08 + (t - 0.7) * 1.45;
-    const shifted = sideNorm === 0 ? yawShift * (1 - t * 0.55) : sideNorm;
-    const dist = shifted * neckHalfWBase * flare;
+  // Map (u in -1..1 across neck width, v in 0..1 down neck) to live curved neck surface
+  const neckPt = (u: number, v: number) => {
+    const c = evalSpine(v);
+    const r = evalRight(v);
+    const flare = 0.78 + v * 0.62;
+    // Cylindrical wrap compression near left/right neck edges
+    const uCyl = Math.sin(u * Math.PI * 0.46) + yawShift * (1 - u * u) * (1 - v * 0.5);
+    const dist = uCyl * baseHalfW * flare;
     return {
-      x: c.x + n.x * dist,
-      y: c.y + n.y * dist,
+      x: c.x + r.x * dist,
+      y: c.y + r.y * dist,
     };
   };
 
-  const v = [
-    pt(0.0, -0.92),
-    pt(0.0, 0.0),
-    pt(0.0, 0.92),
-
-    pt(0.35, -0.96),
-    pt(0.36, 0.0),
-    pt(0.35, 0.96),
-
-    pt(0.70, -1.04),
-    pt(0.72, 0.0),
-    pt(0.70, 1.04),
-
-    pt(1.0, -1.35),
-    pt(1.0, -0.52),
-    pt(1.0, 0.52),
-    pt(1.0, 1.35),
-  ];
-
-  const edges: [number, number][] = [
-    [0, 1], [1, 2],
-    [0, 3], [1, 3], [1, 4], [1, 5], [2, 5],
-    [3, 4], [4, 5],
-    [3, 6], [3, 7], [4, 6], [4, 7], [4, 8], [5, 7], [5, 8],
-    [6, 7], [7, 8],
-    [6, 9], [6, 10], [7, 10], [7, 11], [8, 11], [8, 12],
-    [9, 10], [10, 11], [11, 12],
-  ];
-
   ctx.save();
   ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
 
+  // A. Hyperbolic Paraboloid (Ruled Saddle String-Art Lattice) — 16 cross-woven geodesic chords
+  const strands = 16;
   ctx.beginPath();
-  for (const [a, b] of edges) {
-    ctx.moveTo(v[a].x, v[a].y);
-    ctx.lineTo(v[b].x, v[b].y);
+  for (let i = 0; i <= strands; i++) {
+    const f = i / strands;
+    const uA = -1 + 2 * f;
+    const uB = 1 - 2 * f;
+    // Ruling family 1: top edge -> opposite bottom edge (creates hyperbolic waist envelope!)
+    const p1 = neckPt(uA, 0);
+    const p2 = neckPt(uB * 0.65, 1);
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+
+    // Ruling family 2: left edge -> right edge shifted diagonally
+    const q1 = neckPt(-1, f);
+    const q2 = neckPt(1, 1 - f);
+    ctx.moveTo(q1.x, q1.y);
+    ctx.lineTo(q2.x, q2.y);
   }
   ctx.strokeStyle = HALO;
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(200, 162, 90, 0.56)';
+  ctx.lineWidth = 0.68;
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(239, 236, 228, 0.88)';
-  ctx.lineWidth = 1.0;
-  ctx.stroke();
+  // B. Interlaced Guilloché Harmonic Wave Bands wrapping horizontally around the neck
+  const bands = 6;
+  const waveSteps = 40;
+  for (let b = 0; b < bands; b++) {
+    const vBase = (b + 0.5) / bands;
+    const phase = tSec * 0.6 + b * 0.85;
 
-  for (const node of v) {
-    ctx.fillStyle = '#0C0D0E';
     ctx.beginPath();
-    ctx.arc(node.x, node.y, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = IVORY;
-    ctx.beginPath();
-    ctx.arc(node.x, node.y, 2.2, 0, Math.PI * 2);
-    ctx.fill();
+    for (let s = 0; s <= waveSteps; s++) {
+      const u = -1 + (2 * s) / waveSteps;
+      const vWave = vBase + Math.sin(u * Math.PI * 3 + phase) * 0.055;
+      const pt = neckPt(u, Math.max(0, Math.min(1, vWave)));
+      if (s === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.strokeStyle = b % 2 === 0 ? 'rgba(239, 236, 228, 0.72)' : 'rgba(92, 155, 138, 0.62)';
+    ctx.lineWidth = b % 2 === 0 ? 0.82 : 0.7;
+    ctx.stroke();
   }
+
   ctx.restore();
 }
