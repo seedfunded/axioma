@@ -14,10 +14,16 @@ export class KatexInspector {
   private lastRenderMs = 0;
   private readonly intervalMs = 100;
   private earCanvas?: HTMLCanvasElement;
+  private geometryCanvas?: HTMLCanvasElement;
   private playgroundCanvas?: HTMLCanvasElement;
 
-  public attachCanvases(earCanvas: HTMLCanvasElement, playgroundCanvas: HTMLCanvasElement): void {
+  public attachCanvases(
+    earCanvas: HTMLCanvasElement,
+    geometryCanvas: HTMLCanvasElement,
+    playgroundCanvas: HTMLCanvasElement
+  ): void {
     this.earCanvas = earCanvas;
+    this.geometryCanvas = geometryCanvas;
     this.playgroundCanvas = playgroundCanvas;
   }
 
@@ -228,8 +234,14 @@ export class KatexInspector {
           <span class="plate-title">Natural Phyllotaxis &amp; Golden Ratio</span>
         </header>
         <div class="tex-block">${phylloTex}</div>
+        <div id="geometry-live-slot" class="geometry-live-slot" aria-label="Live Vogel phyllotaxis and Fibonacci parastichy specimen"></div>
       </section>
     `;
+
+    const geoSlot = container.querySelector('#geometry-live-slot');
+    if (geoSlot && this.geometryCanvas) {
+      geoSlot.appendChild(this.geometryCanvas);
+    }
   }
 
   private renderPlaygroundTab(

@@ -27,9 +27,11 @@ export interface LiveSketchTelemetry {
  */
 export class SidebarMathVisuals {
   public readonly earCanvas: HTMLCanvasElement;
+  public readonly geometryCanvas: HTMLCanvasElement;
   public readonly playgroundCanvas: HTMLCanvasElement;
 
   private readonly earCtx: CanvasRenderingContext2D;
+  private readonly geoCtx: CanvasRenderingContext2D;
   private readonly pgCtx: CanvasRenderingContext2D;
 
   private earHistory: { ear: number; blink: boolean }[] = [];
@@ -39,13 +41,17 @@ export class SidebarMathVisuals {
   constructor() {
     this.earCanvas = document.createElement('canvas');
     this.earCanvas.className = 'sidebar-math-canvas sidebar-math-canvas--ear';
+    this.geometryCanvas = document.createElement('canvas');
+    this.geometryCanvas.className = 'sidebar-math-canvas sidebar-math-canvas--geo';
     this.playgroundCanvas = document.createElement('canvas');
     this.playgroundCanvas.className = 'sidebar-math-canvas sidebar-math-canvas--pg';
 
     const eCtx = this.earCanvas.getContext('2d');
+    const gCtx = this.geometryCanvas.getContext('2d');
     const pCtx = this.playgroundCanvas.getContext('2d');
-    if (!eCtx || !pCtx) throw new Error('Unable to initialize sidebar math canvases');
+    if (!eCtx || !gCtx || !pCtx) throw new Error('Unable to initialize sidebar math canvases');
     this.earCtx = eCtx;
+    this.geoCtx = gCtx;
     this.pgCtx = pCtx;
   }
 
@@ -91,6 +97,8 @@ export class SidebarMathVisuals {
 
     if (state.activeTab === 'equations' && this.earCanvas.isConnected) {
       this.drawOcularApertureAndScope(frame);
+    } else if (state.activeTab === 'geometry' && this.geometryCanvas.isConnected) {
+      this.drawPhyllotaxisParastichySpecimen(frame);
     } else if (state.activeTab === 'playground' && this.playgroundCanvas.isConnected) {
       if (state.playground.sketchMode === 'single') {
         this.drawSingleStrokeSpectrum(frame.timestamp, sketch);
@@ -251,6 +259,115 @@ export class SidebarMathVisuals {
       ctx.arc(lx, ly, 2.6, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  /**
+   * Geometry Tab: Live Vogel Phyllotaxis & Interlocking Fibonacci Parastichy Specimen.
+   * Plots 144 exact Vogel florets (r_n = c*sqrt(n), θ_n = n*α) with interlocking 8-arm & 13-arm
+   * Fibonacci parastichy spirals that respond subtly to live head yaw / hand kinematics.
+   */
+  private drawPhyllotaxisParastichySpecimen(frame: TelemetryFrame): void {
+    const ctx = this.geoCtx;
+    const { w, h } = this.prepareCanvas(this.geometryCanvas, ctx, 380, 232);
+    const tSec = frame.timestamp * 0.001;
+
+    const goldenAngleDeg = 137.507764;
+    const yawDelta = frame.face.detected ? Math.max(-0.42, Math.min(0.42, frame.face.yawDeg * 0.012)) : Math.sin(tSec * 0.45) * 0.22;
+    const alphaDeg = goldenAngleDeg + yawDelta;
+    const alphaRad = (alphaDeg * Math.PI) / 180;
+    const slowSpin = tSec * 0.14;
+
+    const cx = w * 0.5;
+    const cy = h * 0.5 + 4;
+    const maxR = Math.min(w * 0.43, h * 0.42);
+    const N = 144;
+    const c = maxR / Math.sqrt(N);
+
+    ctx.strokeStyle = RULE;
+    ctx.lineWidth = 0.8;
+    for (const frac of [0.382, 0.618, 1.0]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - maxR - 10, cy);
+    ctx.lineTo(cx + maxR + 10, cy);
+    ctx.moveTo(cx, cy - maxR - 8);
+    ctx.lineTo(cx, cy + maxR + 8);
+    ctx.stroke();
+
+    const pts: Vec2[] = [];
+    for (let n = 0; n < N; n++) {
+      const r = c * Math.sqrt(n);
+      const theta = n * alphaRad + slowSpin;
+      pts.push({
+        x: cx + r * Math.cos(theta),
+        y: cy + r * Math.sin(theta),
+      });
+    }
+
+    // 13-arm counter-clockwise Fibonacci parastichy lattice
+    ctx.strokeStyle = 'rgba(17, 17, 17, 0.14)';
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    for (let n = 1; n + 13 < N; n++) {
+      ctx.moveTo(pts[n].x, pts[n].y);
+      ctx.lineTo(pts[n + 13].x, pts[n + 13].y);
+    }
+    ctx.stroke();
+
+    // 8-arm clockwise Fibonacci parastichy lattice
+    ctx.strokeStyle = 'rgba(17, 17, 17, 0.28)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    for (let n = 1; n + 8 < N; n++) {
+      ctx.moveTo(pts[n].x, pts[n].y);
+      ctx.lineTo(pts[n + 8].x, pts[n + 8].y);
+    }
+    ctx.stroke();
+
+    // Primary 21-step Fibonacci spiral arm in surgical vermilion
+    ctx.strokeStyle = SIGNAL;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    let firstArm = true;
+    for (let n = 1; n < N; n += 21) {
+      if (firstArm) {
+        ctx.moveTo(pts[n].x, pts[n].y);
+        firstArm = false;
+      } else {
+        ctx.lineTo(pts[n].x, pts[n].y);
+      }
+    }
+    ctx.stroke();
+
+    // Plot all 144 florets
+    for (let n = 1; n < N; n++) {
+      const isHighlight = n % 21 === 1;
+      const rad = isHighlight ? 2.4 : 1.15 + (n / N) * 1.15;
+      ctx.fillStyle = isHighlight ? SIGNAL : INK;
+      ctx.beginPath();
+      ctx.arc(pts[n].x, pts[n].y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Golden-angle sector indicator arc (137.508°) at core
+    const arcR = maxR * 0.24;
+    ctx.strokeStyle = SIGNAL;
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.arc(cx, cy, arcR, slowSpin, slowSpin + alphaRad);
+    ctx.stroke();
+
+    ctx.font = '400 9.5px "IBM Plex Mono", monospace';
+    ctx.fillStyle = MUTED;
+    ctx.textAlign = 'left';
+    ctx.fillText(`α = ${alphaDeg.toFixed(3)}°`, 4, 12);
+    ctx.fillText('F₈ · F₁₃ · F₂₁ PARASTICHY', 4, h - 6);
+    ctx.textAlign = 'right';
+    ctx.fillText('φ = 1.61803', w - 4, 12);
+    ctx.fillText(`N = ${N}`, w - 4, h - 6);
   }
 
   /**

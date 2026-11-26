@@ -105,8 +105,27 @@ function mountLayout() {
               Axioma requests your laptop camera solely for local WebAssembly &amp; WebGL inference.
               Humans, objects, animals, expressions, and geometry are analyzed 100% locally.
             </p>
-            <button id="init-camera-btn" class="btn-primary" type="button">
-              Initialize Optical Sensor
+            <button id="init-camera-btn" class="shutter-trigger" type="button">
+              <span class="shutter-trigger__corner shutter-trigger__corner--tl" aria-hidden="true"></span>
+              <span class="shutter-trigger__corner shutter-trigger__corner--tr" aria-hidden="true"></span>
+              <span class="shutter-trigger__corner shutter-trigger__corner--bl" aria-hidden="true"></span>
+              <span class="shutter-trigger__corner shutter-trigger__corner--br" aria-hidden="true"></span>
+              <span class="shutter-trigger__iris" aria-hidden="true">
+                <svg class="shutter-iris-svg" viewBox="0 0 32 32" width="24" height="24">
+                  <circle class="shutter-iris-ring" cx="16" cy="16" r="13.5" fill="none" stroke="currentColor" stroke-opacity="0.28" stroke-width="0.9"/>
+                  <g class="shutter-iris-blades" stroke="currentColor" stroke-width="1.05" stroke-linecap="round">
+                    <line x1="16" y1="4" x2="21.5" y2="13.2"/>
+                    <line x1="26.4" y1="10" x2="18.8" y2="18.8"/>
+                    <line x1="26.4" y1="22" x2="13.2" y2="18.8"/>
+                    <line x1="16" y1="28" x2="10.5" y2="18.8"/>
+                    <line x1="5.6" y1="22" x2="13.2" y2="13.2"/>
+                    <line x1="5.6" y1="10" x2="18.8" y2="13.2"/>
+                  </g>
+                  <circle class="shutter-iris-core" cx="16" cy="16" r="2.1"/>
+                </svg>
+              </span>
+              <span class="shutter-trigger__label">Initialize Optical Sensor</span>
+              <span class="shutter-trigger__meta" aria-hidden="true">F/1.4 · ↗</span>
             </button>
             <div id="calibration-status" class="calibration-status"></div>
           </div>
@@ -204,7 +223,11 @@ function renderSubbar(subbar: HTMLElement): void {
 
 function bootstrap(): void {
   const ui = mountLayout();
-  inspector.attachCanvases(sidebarVisuals.earCanvas, sidebarVisuals.playgroundCanvas);
+  inspector.attachCanvases(
+    sidebarVisuals.earCanvas,
+    sidebarVisuals.geometryCanvas,
+    sidebarVisuals.playgroundCanvas
+  );
   renderSubbar(ui.subbar);
 
   let sidebarHidden = false;
