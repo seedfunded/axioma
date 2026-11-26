@@ -238,10 +238,10 @@ export class KatexInspector {
 
       <section class="plate-card plate-card--figure">
         <header class="plate-card__head">
-          <span class="plate-title">Golden Dual Polyhedron · SO(3)</span>
+          <span class="plate-title">Live 3D Spatial Twin</span>
           <span class="plate-status">LIVE 3D</span>
         </header>
-        <div id="geometry-live-slot" class="geometry-live-slot" aria-label="Live 3D Golden Icosahedron and Dual Dodecahedron driven by SO(3) pose"></div>
+        <div id="geometry-live-slot" class="geometry-live-slot" aria-label="Live 3D spatial reconstruction of the camera subject"></div>
       </section>
     `;
 
