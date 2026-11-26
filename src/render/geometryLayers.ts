@@ -7,6 +7,12 @@ import type {
   VideoViewport,
 } from '../types';
 import { PHI } from '../math/metrics';
+import {
+  drawContinuousSquareSpiral,
+  drawMobiusStrip,
+  drawStellatedDodecahedron,
+  drawTrefoilKnot,
+} from './mathSculptures';
 
 const IVORY = '#EFECE4';
 const CARMINE = '#D94E2A';
@@ -173,12 +179,12 @@ export class GeometryLayerRenderer {
   }
 
   /**
-   * Multi-Zone Architectural Upper-Body Geometry (5 distinct, interlocking geometric systems):
-   * 1. Clavicle Suspension Arch & Vernier Scale (structural horizon & symmetry)
-   * 2. Shoulder Astrolabe Pivot Dials (rotational joint telemetry)
-   * 3. Bilateral Fibonacci Rib Contours + Concentric Vitruvian Core Rings (torso proportion)
-   * 4. Arm Perspective Elliptical Lathe Rings + Polar Elbow Protractors (3D limb volume)
-   * 5. Subtle Vitruvian Diagonal Armature tying all zones together cleanly
+   * Composes 4 iconic, mathematically exact geometric sculptures harmoniously across
+   * the upper body — each distinct in mathematical family & visual function:
+   * 1. Center Torso: 3D Small Stellated Dodecahedron {5/2, 5} (Kepler-Poinsot Polyhedron)
+   * 2. Upper Collarbone: 3D Parametric Möbius Strip (non-orientable ruled surface)
+   * 3. Left & Right Shoulders: Continuous Square Spirals (Whirling Nested Squares)
+   * 4. Left & Right Elbows: 3D Trefoil Torus Knots (2, 3)
    */
   private drawBodySacredGeometry(
     ctx: CanvasRenderingContext2D,
@@ -198,8 +204,6 @@ export class GeometryLayerRenderer {
     const sR = ok(12);
     const eL = ok(13);
     const eR = ok(14);
-    const wL = ok(15);
-    const wR = ok(16);
     if (!sL || !sR) return;
 
     const shoulderW = Math.max(56, Math.hypot(sR.x - sL.x, sR.y - sL.y));
@@ -208,246 +212,38 @@ export class GeometryLayerRenderer {
     const shAngle = Math.atan2(sR.y - sL.y, sR.x - sL.x);
 
     const chestCx = shMidX;
-    const chestCy = shMidY + shoulderW * 0.34;
-    const waistY = shMidY + shoulderW * 0.92;
+    const chestCy = shMidY + shoulderW * 0.42;
 
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
+    // 1. Upper Collarbone — 3D Parametric Möbius Strip bridging shoulders gracefully
+    drawMobiusStrip(
+      ctx,
+      shMidX,
+      shMidY + shoulderW * 0.04,
+      shoulderW * 0.34,
+      shoulderW * 0.085,
+      tSec,
+      shAngle
+    );
 
-    // ── ZONE 5: Subtle Vitruvian Diagonal Armature (unifies all zones) ────────
-    ctx.strokeStyle = 'rgba(239, 236, 228, 0.14)';
-    ctx.lineWidth = 0.7;
-    ctx.setLineDash([4, 6]);
-    ctx.beginPath();
-    ctx.moveTo(sL.x, sL.y);
-    ctx.lineTo(sR.x - shoulderW * 0.14, waistY);
-    ctx.moveTo(sR.x, sR.y);
-    ctx.lineTo(sL.x + shoulderW * 0.14, waistY);
-    // Vertical plumb meridian from sternum notch down torso
-    ctx.moveTo(shMidX, shMidY - shoulderW * 0.08);
-    ctx.lineTo(shMidX, waistY);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // 2. Center Chest — 3D Small Stellated Dodecahedron {5/2, 5}
+    const yawRad = frame.face.detected ? ((frame.face.yawDeg * Math.PI) / 180) * 0.45 : 0;
+    drawStellatedDodecahedron(
+      ctx,
+      chestCx,
+      chestCy,
+      shoulderW * 0.34,
+      tSec,
+      yawRad,
+      shAngle
+    );
 
-    // ── ZONE 1: Clavicle Parabolic Suspension Arch + Vernier Scale ────────────
-    ctx.beginPath();
-    ctx.moveTo(sL.x, sL.y);
-    ctx.quadraticCurveTo(shMidX, shMidY + shoulderW * 0.13, sR.x, sR.y);
-    ctx.strokeStyle = OBSIDIAN_HALO;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.82)';
-    ctx.lineWidth = 1.05;
-    ctx.stroke();
+    // 3. Bilateral Shoulders — Counter-rotating Continuous Square Spirals (Whirling Squares)
+    drawContinuousSquareSpiral(ctx, sL.x, sL.y, shoulderW * 0.28, tSec, 1);
+    drawContinuousSquareSpiral(ctx, sR.x, sR.y, shoulderW * 0.28, tSec, -1);
 
-    // Fine vernier scale ticks along clavicle arch
-    ctx.strokeStyle = 'rgba(239, 236, 228, 0.45)';
-    ctx.lineWidth = 0.75;
-    ctx.beginPath();
-    for (let i = 1; i < 10; i++) {
-      const t = i / 10;
-      const omt = 1 - t;
-      const x = omt * omt * sL.x + 2 * omt * t * shMidX + t * t * sR.x;
-      const y = omt * omt * sL.y + 2 * omt * t * (shMidY + shoulderW * 0.13) + t * t * sR.y;
-      const tickLen = i === 5 ? 9 : 4.5;
-      ctx.moveTo(x, y - tickLen * 0.5);
-      ctx.lineTo(x, y + tickLen * 0.5);
-    }
-    ctx.stroke();
-
-    // ── ZONE 2: Bilateral Shoulder Astrolabe Pivot Dials ──────────────────────
-    const drawShoulderAstrolabe = (sh: Vec2, elbow: Vec2 | null) => {
-      const r = shoulderW * 0.115;
-      const armAng = elbow ? Math.atan2(elbow.y - sh.y, elbow.x - sh.x) : Math.PI * 0.5;
-
-      ctx.strokeStyle = OBSIDIAN_HALO;
-      ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.arc(sh.x, sh.y, r, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(200, 162, 90, 0.76)';
-      ctx.lineWidth = 0.95;
-      ctx.stroke();
-
-      // Inner golden-ratio dial ring
-      ctx.strokeStyle = 'rgba(239, 236, 228, 0.42)';
-      ctx.lineWidth = 0.75;
-      ctx.beginPath();
-      ctx.arc(sh.x, sh.y, r * 0.618, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // 12 radial compass degree ticks
-      ctx.beginPath();
-      for (let i = 0; i < 12; i++) {
-        const a = (i * Math.PI * 2) / 12 + shAngle;
-        const inner = i % 3 === 0 ? r * 0.72 : r * 0.84;
-        ctx.moveTo(sh.x + Math.cos(a) * inner, sh.y + Math.sin(a) * inner);
-        ctx.lineTo(sh.x + Math.cos(a) * r, sh.y + Math.sin(a) * r);
-      }
-      ctx.stroke();
-
-      // Live directional vernier pointer aligned to upper arm angle
-      ctx.strokeStyle = CELADON;
-      ctx.lineWidth = 1.15;
-      ctx.beginPath();
-      ctx.moveTo(sh.x, sh.y);
-      ctx.lineTo(sh.x + Math.cos(armAng) * r * 1.18, sh.y + Math.sin(armAng) * r * 1.18);
-      ctx.stroke();
-
-      ctx.fillStyle = IVORY;
-      ctx.beginPath();
-      ctx.arc(sh.x, sh.y, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    drawShoulderAstrolabe(sL, eL);
-    drawShoulderAstrolabe(sR, eR);
-
-    // ── ZONE 3: Bilateral Fibonacci Rib Contours + Concentric Vitruvian Core ──
-    const coreR = shoulderW * 0.21;
-
-    // 3a. Bilateral symmetric curved rib-contour arcs framing the torso sides
-    for (const side of [-1, 1]) {
-      for (let k = 1; k <= 4; k++) {
-        const yTop = shMidY + shoulderW * (0.14 + k * 0.13);
-        const yBot = yTop + shoulderW * 0.18;
-        const xInner = chestCx + side * (coreR * 0.85);
-        const xOuter = chestCx + side * (shoulderW * (0.44 - k * 0.025));
-
-        ctx.beginPath();
-        ctx.moveTo(xInner, yTop);
-        ctx.quadraticCurveTo(xOuter, (yTop + yBot) * 0.5 - shoulderW * 0.04, xInner + side * shoulderW * 0.06, yBot);
-        ctx.strokeStyle = OBSIDIAN_HALO;
-        ctx.lineWidth = 1.9;
-        ctx.stroke();
-        ctx.strokeStyle = `rgba(92, 155, 138, ${(0.56 - k * 0.08).toFixed(2)})`;
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-      }
-    }
-
-    // 3b. Concentric Vitruvian proportion rings + subtle rotating golden octagon at sternum
-    for (const mult of [1.0, 0.618]) {
-      ctx.strokeStyle = mult === 1.0 ? 'rgba(239, 236, 228, 0.55)' : 'rgba(200, 162, 90, 0.65)';
-      ctx.lineWidth = mult === 1.0 ? 0.95 : 0.85;
-      ctx.beginPath();
-      ctx.arc(chestCx, chestCy, coreR * mult, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Nested golden-ratio rectangle & octagon core
-    const octR = coreR * 0.618;
-    ctx.strokeStyle = 'rgba(239, 236, 228, 0.68)';
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    for (let i = 0; i <= 8; i++) {
-      const a = (i * Math.PI) / 4 + tSec * 0.12;
-      const x = chestCx + Math.cos(a) * octR;
-      const y = chestCy + Math.sin(a) * octR;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-
-    // Central golden-ratio crosshair jewel
-    ctx.fillStyle = OCHRE;
-    ctx.beginPath();
-    ctx.arc(chestCx, chestCy, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // ── ZONE 4: Arm Perspective Elliptical Lathe Rings + Polar Elbow Protractors ─
-    const drawArmLatheRings = (
-      a: Vec2 | null,
-      b: Vec2 | null,
-      rStart: number,
-      rEnd: number,
-      ringCount: number
-    ) => {
-      if (!a || !b) return;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const len = Math.hypot(dx, dy);
-      if (len < 24) return;
-      const angle = Math.atan2(dy, dx);
-      const nx = -dy / len;
-      const ny = dx / len;
-
-      // Twin sleek outer guide rails tapering cleanly along arm volume
-      for (const side of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(a.x + nx * rStart * side, a.y + ny * rStart * side);
-        ctx.lineTo(b.x + nx * rEnd * side, b.y + ny * rEnd * side);
-        ctx.strokeStyle = OBSIDIAN_HALO;
-        ctx.lineWidth = 1.9;
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(200, 162, 90, 0.52)';
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-      }
-
-      // Perspective cross-sectional elliptical lathe rings (true 3D cylinder illusion)
-      for (let i = 1; i < ringCount; i++) {
-        const t = i / ringCount;
-        const cx = a.x + dx * t;
-        const cy = a.y + dy * t;
-        const rx = rStart + (rEnd - rStart) * t;
-        const ry = rx * 0.34;
-
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(angle + Math.PI * 0.5);
-
-        // Front arc (crisp ivory)
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI);
-        ctx.strokeStyle = OBSIDIAN_HALO;
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(239, 236, 228, 0.72)';
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
-
-        // Back arc (subtle dashed depth)
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx, ry, 0, Math.PI, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(92, 155, 138, 0.36)';
-        ctx.lineWidth = 0.7;
-        ctx.setLineDash([2, 3]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-    };
-
-    const drawElbowProtractor = (sh: Vec2 | null, el: Vec2 | null, wr: Vec2 | null) => {
-      if (!sh || !el || !wr) return;
-      const r = shoulderW * 0.095;
-      const a1 = Math.atan2(sh.y - el.y, sh.x - el.x);
-      const a2 = Math.atan2(wr.y - el.y, wr.x - el.x);
-
-      ctx.strokeStyle = 'rgba(92, 155, 138, 0.72)';
-      ctx.lineWidth = 0.95;
-      ctx.beginPath();
-      ctx.arc(el.x, el.y, r, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = OCHRE;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.arc(el.x, el.y, r * 0.72, a1, a2);
-      ctx.stroke();
-    };
-
-    drawArmLatheRings(sL, eL, shoulderW * 0.125, shoulderW * 0.095, 5);
-    drawArmLatheRings(eL, wL, shoulderW * 0.095, shoulderW * 0.068, 4);
-    drawArmLatheRings(sR, eR, shoulderW * 0.125, shoulderW * 0.095, 5);
-    drawArmLatheRings(eR, wR, shoulderW * 0.095, shoulderW * 0.068, 4);
-
-    drawElbowProtractor(sL, eL, wL);
-    drawElbowProtractor(sR, eR, wR);
-
-    ctx.restore();
+    // 4. Bilateral Elbows — 3D Trefoil Torus Knots (2, 3)
+    if (eL) drawTrefoilKnot(ctx, eL.x, eL.y, shoulderW * 0.22, tSec, 0);
+    if (eR) drawTrefoilKnot(ctx, eR.x, eR.y, shoulderW * 0.22, tSec, Math.PI);
   }
 
   /**
