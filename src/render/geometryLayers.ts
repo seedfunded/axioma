@@ -10,7 +10,7 @@ import { PHI } from '../math/metrics';
 import {
   drawAlignedMobiusStrip,
   drawContinuousSquareSpiral,
-  drawNeckHyperbolicFiligree,
+  drawNeckSpiderWebNeckerchief,
   drawStackedInfinityTriangles,
   drawTrefoilKnot,
 } from './mathSculptures';
@@ -283,16 +283,15 @@ export class GeometryLayerRenderer {
     bctx.clearRect(0, 0, bufW, bufH);
     bctx.scale(dpr, dpr);
 
-    // Draw neck Hyperbolic Guilloché Filigree & full-torso Stacked Infinity Triangles onto offscreen buffer
-    drawNeckHyperbolicFiligree(
+    // Draw neckerchief-clipped natural Spider Web & full-torso Stacked Infinity Triangles onto offscreen buffer
+    drawNeckSpiderWebNeckerchief(
       bctx,
       neckStart,
       neckEnd,
       shoulderW,
       shAngle,
       headRollRad,
-      headYawRad,
-      tSec
+      headYawRad
     );
 
     drawStackedInfinityTriangles(
