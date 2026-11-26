@@ -172,6 +172,12 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
+  /**
+   * Renders museum-grade 3D mathematical geometry on the upper body:
+   * - Perspective-projected 3D Golden-Ratio Icosahedron with depth-shaded front/back edges
+   * - Subtle bilateral harmonic dipole field arcs curving from sternum to shoulders
+   * - Sleek tapered 3D double-helix geodesic ribbons wrapping along both arms
+   */
   private drawBodySacredGeometry(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
@@ -197,117 +203,204 @@ export class GeometryLayerRenderer {
     const shoulderW = Math.max(56, Math.hypot(sR.x - sL.x, sR.y - sL.y));
     const chestCx = (sL.x + sR.x) * 0.5;
     const chestCy = (sL.y + sR.y) * 0.5 + shoulderW * 0.34;
-    const chestR = shoulderW * 0.42;
+    const polyR = shoulderW * 0.36;
 
-    // A. Clipped Hexagonal Honeycomb subtly inscribed inside torso silhouette
+    // A. Subtle bilateral harmonic contour arcs curving from sternum to shoulders
     ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(chestCx, chestCy + shoulderW * 0.14, shoulderW * 0.52, shoulderW * 0.62, 0, 0, Math.PI * 2);
-    ctx.clip();
-    this.drawHoneycomb(
-      ctx,
-      chestCx - shoulderW * 0.54,
-      chestCy - shoulderW * 0.48,
-      shoulderW * 1.08,
-      shoulderW * 1.24,
-      'rgba(92, 155, 138, 0.22)'
+    for (let k = 1; k <= 3; k++) {
+      const lift = shoulderW * (0.07 * k);
+      const drop = shoulderW * (0.14 * k);
+      const alpha = (0.34 - k * 0.07).toFixed(2);
+      ctx.strokeStyle = `rgba(200, 162, 90, ${alpha})`;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(sL.x, sL.y + drop * 0.35);
+      ctx.quadraticCurveTo(chestCx, chestCy + drop - lift, sR.x, sR.y + drop * 0.35);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // B. Perspective-Projected 3D Golden-Ratio Icosahedron centered on sternum
+    //    Vertices are literally built from the Golden Ratio phi: (0, +-1, +-phi) & cyclic perms
+    const p = PHI;
+    const rawVerts: [number, number, number][] = [
+      [-1, p, 0], [1, p, 0], [-1, -p, 0], [1, -p, 0],
+      [0, -1, p], [0, 1, p], [0, -1, -p], [0, 1, -p],
+      [p, 0, -1], [p, 0, 1], [-p, 0, -1], [-p, 0, 1],
+    ];
+    const normFactor = Math.hypot(1, p);
+    const verts = rawVerts.map(
+      ([x, y, z]) => [x / normFactor, y / normFactor, z / normFactor] as [number, number, number]
     );
-    ctx.restore();
 
-    // B. Golden Torus & 8-Lobe Harmonic Rose (Kepler/Da Vinci Astronomical Plate)
+    const icoEdges: [number, number][] = [
+      [0, 11], [0, 5], [0, 1], [0, 7], [0, 10],
+      [1, 5], [5, 11], [11, 10], [10, 7], [7, 1],
+      [3, 9], [3, 4], [3, 2], [3, 6], [3, 8],
+      [4, 9], [9, 8], [8, 6], [6, 2], [2, 4],
+      [1, 9], [5, 4], [11, 2], [10, 6], [7, 8],
+      [5, 9], [11, 4], [10, 2], [7, 6], [1, 8],
+    ];
+
+    const yawRad = tSec * 0.34 + (frame.face.detected ? ((frame.face.yawDeg * Math.PI) / 180) * 0.4 : 0);
+    const pitchRad = 0.32 + Math.sin(tSec * 0.28) * 0.14;
+    const rollRad = (frame.pose.shoulderTiltDeg * Math.PI) / 180;
+
+    const cY = Math.cos(yawRad); const sY = Math.sin(yawRad);
+    const cX = Math.cos(pitchRad); const sX = Math.sin(pitchRad);
+    const cZ = Math.cos(rollRad); const sZ = Math.sin(rollRad);
+
+    const camDist = 3.2;
+    const projected = verts.map(([vx, vy, vz]) => {
+      const x1 = vx * cY - vz * sY;
+      const z1 = vx * sY + vz * cY;
+      const y2 = vy * cX - z1 * sX;
+      const z2 = vy * sX + z1 * cX;
+      const x3 = x1 * cZ - y2 * sZ;
+      const y3 = x1 * sZ + y2 * cZ;
+
+      const persp = camDist / (camDist - z2);
+      return {
+        x: chestCx + x3 * polyR * persp,
+        y: chestCy + y3 * polyR * persp,
+        z: z2,
+        persp,
+      };
+    });
+
     ctx.save();
-    for (const mult of [1.0, 0.618, 0.382]) {
-      ctx.strokeStyle = mult === 1.0 ? 'rgba(200, 162, 90, 0.56)' : 'rgba(239, 236, 228, 0.34)';
-      ctx.lineWidth = mult === 1.0 ? 1.0 : 0.8;
-      ctx.beginPath();
-      ctx.arc(chestCx, chestCy, chestR * mult, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    const torusOrbits = 12;
-    const orbitOffset = chestR * 0.36;
-    const orbitR = chestR * 0.58;
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.36)';
+    // Subtle outer orbital meridian ring framing the 3D polyhedron
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.28)';
     ctx.lineWidth = 0.75;
-    for (let i = 0; i < torusOrbits; i++) {
-      const a = (i * Math.PI * 2) / torusOrbits + tSec * 0.06;
-      ctx.beginPath();
-      ctx.arc(
-        chestCx + Math.cos(a) * orbitOffset,
-        chestCy + Math.sin(a) * orbitOffset,
-        orbitR,
-        0,
-        Math.PI * 2
-      );
-      ctx.stroke();
-    }
+    ctx.setLineDash([3, 5]);
+    ctx.beginPath();
+    ctx.arc(chestCx, chestCy, polyR * 1.18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-    ctx.strokeStyle = 'rgba(239, 236, 228, 0.62)';
+    // Back-facing edges (delicate dashed warm ochre)
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.28)';
+    ctx.lineWidth = 0.75;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    for (const [a, b] of icoEdges) {
+      const avgZ = (projected[a].z + projected[b].z) * 0.5;
+      if (avgZ < 0) {
+        ctx.moveTo(projected[a].x, projected[a].y);
+        ctx.lineTo(projected[b].x, projected[b].y);
+      }
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Front-facing edges (crisp dual-pass contrast halo)
+    ctx.beginPath();
+    for (const [a, b] of icoEdges) {
+      const avgZ = (projected[a].z + projected[b].z) * 0.5;
+      if (avgZ >= 0) {
+        ctx.moveTo(projected[a].x, projected[a].y);
+        ctx.lineTo(projected[b].x, projected[b].y);
+      }
+    }
+    ctx.strokeStyle = OBSIDIAN_HALO;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(239, 236, 228, 0.86)';
     ctx.lineWidth = 1.05;
-    ctx.beginPath();
-    const steps = 180;
-    for (let i = 0; i <= steps; i++) {
-      const th = (i / steps) * Math.PI * 2;
-      const rr = chestR * (0.58 + 0.34 * Math.cos(8 * th + tSec * 0.2));
-      const x = chestCx + Math.cos(th) * rr;
-      const y = chestCy + Math.sin(th) * rr;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.closePath();
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.65)';
-    ctx.lineWidth = 0.85;
+    // Inner scaled golden-ratio core (0.48x icosahedron) for sculptural depth
     ctx.beginPath();
-    for (let i = 0; i < 16; i++) {
-      const a = (i * Math.PI * 2) / 16;
-      const inner = i % 4 === 0 ? chestR * 0.9 : chestR * 0.94;
-      ctx.moveTo(chestCx + Math.cos(a) * inner, chestCy + Math.sin(a) * inner);
-      ctx.lineTo(chestCx + Math.cos(a) * (chestR * 1.04), chestCy + Math.sin(a) * (chestR * 1.04));
+    for (const [a, b] of icoEdges) {
+      const avgZ = (projected[a].z + projected[b].z) * 0.5;
+      if (avgZ >= -0.1) {
+        ctx.moveTo(
+          chestCx + (projected[a].x - chestCx) * 0.48,
+          chestCy + (projected[a].y - chestCy) * 0.48
+        );
+        ctx.lineTo(
+          chestCx + (projected[b].x - chestCx) * 0.48,
+          chestCy + (projected[b].y - chestCy) * 0.48
+        );
+      }
     }
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.55)';
+    ctx.lineWidth = 0.75;
     ctx.stroke();
+
+    // Depth-scaled precision vertices
+    for (const pt of projected) {
+      const isFront = pt.z >= 0;
+      const r = isFront ? 2.5 * pt.persp : 1.4;
+      ctx.fillStyle = isFront ? IVORY : 'rgba(200, 162, 90, 0.45)';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
 
-    // C. Arm Harmonic Vesica Chains (overlapping sacred circles along upper arms & forearms)
-    const drawArmVesicaChain = (a: Vec2 | null, b: Vec2 | null, baseR: number) => {
+    // C. Sleek Tapered 3D Double-Helix Ribbons wrapping along both arms
+    const drawArmHelix = (a: Vec2 | null, b: Vec2 | null, ampStart: number, ampEnd: number, phaseOffset: number) => {
       if (!a || !b) return;
-      const steps = 4;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 24) return;
+      const nx = -dy / len;
+      const ny = dx / len;
+
+      const steps = 44;
+      const turns = 2.0;
+
       ctx.save();
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const x = a.x + (b.x - a.x) * t;
-        const y = a.y + (b.y - a.y) * t;
-        const r = baseR * (1 - t * 0.24);
+      ctx.lineCap = 'round';
+
+      for (const strand of [0, 1]) {
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const bx = a.x + dx * t;
+          const by = a.y + dy * t;
+          const amp = ampStart + (ampEnd - ampStart) * t;
+          const theta = t * Math.PI * 2 * turns + tSec * 1.1 + phaseOffset + strand * Math.PI;
+          const offset = Math.sin(theta) * amp;
+          const px = bx + nx * offset;
+          const py = by + ny * offset;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
 
         ctx.strokeStyle = OBSIDIAN_HALO;
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.lineWidth = 2.2;
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(200, 162, 90, 0.52)';
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
-
-        // Inner inscribed diamond
-        ctx.strokeStyle = 'rgba(239, 236, 228, 0.35)';
-        ctx.lineWidth = 0.7;
-        ctx.beginPath();
-        ctx.moveTo(x, y - r * 0.55);
-        ctx.lineTo(x + r * 0.55, y);
-        ctx.lineTo(x, y + r * 0.55);
-        ctx.lineTo(x - r * 0.55, y);
-        ctx.closePath();
+        ctx.strokeStyle = strand === 0 ? 'rgba(200, 162, 90, 0.78)' : 'rgba(92, 155, 138, 0.68)';
+        ctx.lineWidth = 1.05;
         ctx.stroke();
       }
+
+      ctx.strokeStyle = 'rgba(239, 236, 228, 0.34)';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      for (let k = 1; k < 6; k++) {
+        const t = k / 6;
+        const bx = a.x + dx * t;
+        const by = a.y + dy * t;
+        const amp = ampStart + (ampEnd - ampStart) * t;
+        const theta = t * Math.PI * 2 * turns + tSec * 1.1 + phaseOffset;
+        const off = Math.sin(theta) * amp;
+        ctx.moveTo(bx + nx * off, by + ny * off);
+        ctx.lineTo(bx - nx * off, by - ny * off);
+      }
+      ctx.stroke();
       ctx.restore();
     };
 
-    drawArmVesicaChain(sL, eL, shoulderW * 0.16);
-    drawArmVesicaChain(eL, wL, shoulderW * 0.12);
-    drawArmVesicaChain(sR, eR, shoulderW * 0.16);
-    drawArmVesicaChain(eR, wR, shoulderW * 0.12);
+    drawArmHelix(sL, eL, shoulderW * 0.13, shoulderW * 0.095, 0);
+    drawArmHelix(eL, wL, shoulderW * 0.095, shoulderW * 0.065, Math.PI * 0.5);
+    drawArmHelix(sR, eR, shoulderW * 0.13, shoulderW * 0.095, Math.PI);
+    drawArmHelix(eR, wR, shoulderW * 0.095, shoulderW * 0.065, Math.PI * 1.5);
   }
 
   /**
