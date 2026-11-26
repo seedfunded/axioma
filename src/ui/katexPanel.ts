@@ -10,17 +10,16 @@ function renderTex(tex: string): string {
   });
 }
 
-const PATTERN_LABELS: Record<string, string> = {
-  'golden-grid': 'Golden Armature φ',
-  phyllotaxis: 'Phyllotaxis 137.5°',
-  vesica: 'Seed of Life',
-  honeycomb: 'Hex Honeycomb',
-  platonic: 'Platonic Octahedron',
-};
-
 export class KatexInspector {
   private lastRenderMs = 0;
   private readonly intervalMs = 100;
+  private earCanvas?: HTMLCanvasElement;
+  private playgroundCanvas?: HTMLCanvasElement;
+
+  public attachCanvases(earCanvas: HTMLCanvasElement, playgroundCanvas: HTMLCanvasElement): void {
+    this.earCanvas = earCanvas;
+    this.playgroundCanvas = playgroundCanvas;
+  }
 
   public update(
     container: HTMLElement,
@@ -96,8 +95,6 @@ export class KatexInspector {
         )
       : renderTex(`(\\alpha, \\beta, \\gamma) = \\text{Euler}(R_{3\\times 3})`);
 
-    const earPercent = Math.min(100, Math.max(0, (f.earAvg / 0.38) * 100));
-
     const nonPrimaryEntities = frame.entities.filter(
       (e) => !(e.category === 'human' && e.index === 1 && (f.detected || p.detected))
     );
@@ -111,10 +108,7 @@ export class KatexInspector {
           }</span>
         </header>
         <div class="tex-block">${earFormula}</div>
-        <div class="ear-meter" aria-label="Eye aspect ratio gauge">
-          <div class="ear-meter__threshold" style="left: 50%"></div>
-          <div class="ear-meter__fill" style="width: ${earPercent.toFixed(1)}%"></div>
-        </div>
+        <div id="ear-live-slot" class="ear-live-slot" aria-label="Live ocular aperture and EAR oscilloscope"></div>
         <div class="stat-row">
           <div><span class="stat-label">TOTAL BLINKS</span><span class="stat-val">${f.blinkCount}</span></div>
           <div><span class="stat-label">RATE / MIN</span><span class="stat-val">${f.blinksPerMinute}</span></div>
@@ -198,6 +192,11 @@ export class KatexInspector {
         }
       </section>
     `;
+
+    const earSlot = container.querySelector('#ear-live-slot');
+    if (earSlot && this.earCanvas) {
+      earSlot.appendChild(this.earCanvas);
+    }
   }
 
   private renderGeometryTab(container: HTMLElement, frame: TelemetryFrame): void {
@@ -215,40 +214,7 @@ export class KatexInspector {
       `\\mathcal{T}^* = \\arg\\min_{T} \\sum_{(u,v)\\in T} \\|x_u - x_v\\|_2`
     );
 
-    const rows: string[] = [];
-    if (frame.face.detected || frame.pose.detected) {
-      rows.push(
-        `<div class="object-row"><span>HUMAN 1</span><span class="object-row__pat">Biometric Neck · Infinity Triangles</span></div>`
-      );
-    }
-    for (const e of nonPrimary) {
-      rows.push(
-        `<div class="object-row"><span>${e.displayName}</span><span class="object-row__pat">${
-          PATTERN_LABELS[e.pattern] ?? e.pattern
-        }</span></div>`
-      );
-    }
-
     container.innerHTML = `
-      <section class="plate-card">
-        <header class="plate-card__head">
-          <span class="plate-title">Scene Entity Patterns</span>
-          <span class="plate-status is-celadon">${
-            frame.counts.humans + frame.counts.objects + frame.counts.animals
-          } LOCKED</span>
-        </header>
-        <div class="stat-row" style="margin-bottom:10px">
-          <div><span class="stat-label">HUMANS</span><span class="stat-val">${frame.counts.humans}</span></div>
-          <div><span class="stat-label">OBJECTS</span><span class="stat-val">${frame.counts.objects}</span></div>
-          <div><span class="stat-label">ANIMALS</span><span class="stat-val">${frame.counts.animals}</span></div>
-        </div>
-        <div class="object-list">${
-          rows.length > 0
-            ? rows.join('')
-            : '<p class="plate-caption">Step into frame or hold an object to project its geometric pattern.</p>'
-        }</div>
-      </section>
-
       <section class="plate-card">
         <header class="plate-card__head">
           <span class="plate-title">Harmonic Constellation (MST)</span>
@@ -311,6 +277,15 @@ export class KatexInspector {
         'Pinch distance sets numerator n; hand height sets denominator d. Blink to shift symmetry.';
     }
 
+    const figureTitle =
+      p.sketchMode === 'single'
+        ? 'Complex Plane &amp; Discrete Spectrum'
+        : p.sketchMode === 'multi'
+          ? 'Spatial Blueprint &amp; Harmonic Phasors'
+          : p.mode === 'rose'
+            ? 'Polar Sweep &amp; Radial Wave'
+            : 'Orthogonal Phase-Space Generator';
+
     container.innerHTML = `
       <section class="plate-card">
         <header class="plate-card__head">
@@ -341,6 +316,19 @@ export class KatexInspector {
               </div>`
         }
       </section>
+
+      <section class="plate-card plate-card--figure">
+        <header class="plate-card__head">
+          <span class="plate-title">${figureTitle}</span>
+          <span class="plate-status">LIVE</span>
+        </header>
+        <div id="playground-live-slot" class="playground-live-slot"></div>
+      </section>
     `;
+
+    const pgSlot = container.querySelector('#playground-live-slot');
+    if (pgSlot && this.playgroundCanvas) {
+      pgSlot.appendChild(this.playgroundCanvas);
+    }
   }
 }

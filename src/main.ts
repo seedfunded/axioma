@@ -5,6 +5,7 @@ import { OpticalFlowEstimator } from './vision/opticalFlow';
 import { MetricsEngine } from './math/metrics';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { KatexInspector } from './ui/katexPanel';
+import { SidebarMathVisuals } from './ui/sidebarVisuals';
 
 const state: AppState = {
   activeTab: 'equations',
@@ -40,6 +41,7 @@ const opticalFlow = new OpticalFlowEstimator();
 const metrics = new MetricsEngine();
 const renderer = new CanvasRenderer();
 const inspector = new KatexInspector();
+const sidebarVisuals = new SidebarMathVisuals();
 
 function mountLayout() {
   const root = document.getElementById('app');
@@ -111,6 +113,8 @@ function mountLayout() {
         </div>
       </section>
 
+      <button id="sidebar-rail-toggle" class="sidebar-rail-toggle" type="button" title="Hide sidebar" aria-label="Toggle sidebar">›</button>
+
       <aside class="inspector-sheet">
         <div id="inspector-subbar" class="inspector-subbar"></div>
         <div id="inspector-scroll" class="inspector-scroll"></div>
@@ -119,6 +123,8 @@ function mountLayout() {
   `;
 
   return {
+    workspace: root.querySelector('.workspace') as HTMLElement,
+    sidebarToggle: root.querySelector('#sidebar-rail-toggle') as HTMLButtonElement,
     video: root.querySelector('#camera-video') as HTMLVideoElement,
     canvas: root.querySelector('#optical-canvas') as HTMLCanvasElement,
     gate: root.querySelector('#calibration-gate') as HTMLElement,
@@ -198,7 +204,16 @@ function renderSubbar(subbar: HTMLElement): void {
 
 function bootstrap(): void {
   const ui = mountLayout();
+  inspector.attachCanvases(sidebarVisuals.earCanvas, sidebarVisuals.playgroundCanvas);
   renderSubbar(ui.subbar);
+
+  let sidebarHidden = false;
+  ui.sidebarToggle.addEventListener('click', () => {
+    sidebarHidden = !sidebarHidden;
+    ui.workspace.classList.toggle('is-sidebar-hidden', sidebarHidden);
+    ui.sidebarToggle.textContent = sidebarHidden ? '‹' : '›';
+    ui.sidebarToggle.title = sidebarHidden ? 'Show sidebar' : 'Hide sidebar';
+  });
 
   ui.tabButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -342,6 +357,13 @@ function bootstrap(): void {
     renderer.playground.liveLissajous,
     renderer.playground.liveRose
   );
+  sidebarVisuals.render(
+    latestFrame,
+    state,
+    renderer.playground.liveLissajous,
+    renderer.playground.liveRose,
+    renderer.playground.getSketchTelemetry()
+  );
 
   const loop = (nowMs: number) => {
     if (!running) return;
@@ -433,6 +455,13 @@ function bootstrap(): void {
       state,
       renderer.playground.liveLissajous,
       renderer.playground.liveRose
+    );
+    sidebarVisuals.render(
+      latestFrame,
+      state,
+      renderer.playground.liveLissajous,
+      renderer.playground.liveRose,
+      renderer.playground.getSketchTelemetry()
     );
 
     requestAnimationFrame(loop);

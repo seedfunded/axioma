@@ -224,10 +224,58 @@ input[type='range'].precision-slider::-webkit-slider-thumb:hover {
 
 /* ── Main Split Gallery Workspace ──────────────────────────────────────────── */
 .workspace {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr 428px;
+}
+
+.workspace.is-sidebar-hidden {
+  grid-template-columns: 1fr 0px;
+}
+
+.workspace.is-sidebar-hidden .inspector-sheet {
+  display: none;
+}
+
+.workspace.is-sidebar-hidden .viewport-stage {
+  border-right: none;
+}
+
+/* Architectural Edge Rail Button to Hide / Reveal Sidebar */
+.sidebar-rail-toggle {
+  position: absolute;
+  top: 50%;
+  right: 428px;
+  transform: translateY(-50%);
+  z-index: 20;
+  appearance: none;
+  width: 22px;
+  height: 54px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--wall);
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  border-right: none;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.sidebar-rail-toggle:hover {
+  background: var(--ink);
+  color: var(--wall);
+  border-color: var(--ink);
+}
+
+.workspace.is-sidebar-hidden .sidebar-rail-toggle {
+  right: 0;
 }
 
 /* Left: Framed Exhibition Stage (White-Cube Matboard) */
@@ -556,29 +604,24 @@ input[type='range'].precision-slider::-webkit-slider-thumb:hover {
   color: rgba(17, 17, 17, 0.82);
 }
 
-.ear-meter {
-  position: relative;
-  height: 3px;
-  background: rgba(17, 17, 17, 0.1);
-  margin: 10px 0 14px;
+.ear-live-slot {
+  width: 100%;
+  height: 68px;
+  margin: 8px 0 12px;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
 }
 
-.ear-meter__fill {
+.playground-live-slot {
+  width: 100%;
+  height: 214px;
+  margin-top: 4px;
+}
+
+.sidebar-math-canvas {
+  width: 100%;
   height: 100%;
-  background: var(--ink);
-  transition: width 0.08s linear;
-}
-
-.plate-card--alert .ear-meter__fill {
-  background: var(--signal);
-}
-
-.ear-meter__threshold {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  width: 1px;
-  background: var(--signal);
+  display: block;
 }
 
 .stat-row {
