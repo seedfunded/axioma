@@ -343,3 +343,152 @@ export function drawTrefoilKnot(
   }
   ctx.restore();
 }
+
+/**
+ * 5. Infinity Triangle Loops (Whirling Inscribed Equilateral Triangles)
+ *    Every inner triangle's vertices lie exactly on the edges of its parent triangle,
+ *    creating a crisp, mathematically exact infinite triangular vortex covering the full torso.
+ */
+export function drawInfinityTriangleLoops(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerRadius: number,
+  baseAngle: number,
+  tSec: number
+): void {
+  const layers = 22;
+  const alpha = 0.115;
+  const shrink = Math.sin(Math.PI / 3) / Math.sin(Math.PI / 3 + alpha);
+  const startAngle = baseAngle - Math.PI / 2 + Math.sin(tSec * 0.35) * 0.08;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.lineJoin = 'miter';
+
+  let r = outerRadius;
+  let angle = startAngle;
+
+  for (let i = 0; i < layers; i++) {
+    const t = i / (layers - 1);
+
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const a = angle + (k * Math.PI * 2) / 3;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (k === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+
+    if (i === 0) {
+      ctx.strokeStyle = HALO;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(239, 236, 228, 0.90)';
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+    } else if (i % 4 === 0) {
+      const aVal = (0.82 - t * 0.45).toFixed(2);
+      ctx.strokeStyle = `rgba(200, 162, 90, ${aVal})`;
+      ctx.lineWidth = 0.95 - t * 0.25;
+      ctx.stroke();
+    } else {
+      const aVal = (0.72 - t * 0.46).toFixed(2);
+      ctx.strokeStyle = `rgba(239, 236, 228, ${aVal})`;
+      ctx.lineWidth = 0.8 - t * 0.25;
+      ctx.stroke();
+    }
+
+    r *= shrink;
+    angle += alpha;
+  }
+
+  ctx.fillStyle = OCHRE;
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * 6. Clean Low-Poly Biometric Neck Facet Grid
+ *    Crisp white architectural facets with bright circular vertex dots locked from
+ *    jaw/chin down to the collarbone yoke.
+ */
+export function drawNeckFacetGrid(
+  ctx: CanvasRenderingContext2D,
+  chin: { x: number; y: number },
+  shMid: { x: number; y: number },
+  shoulderW: number,
+  shAngle: number
+): void {
+  const neckVecX = shMid.x - chin.x;
+  const neckVecY = shMid.y - chin.y;
+  const neckLen = Math.max(shoulderW * 0.18, Math.hypot(neckVecX, neckVecY));
+
+  const downX = neckVecX / Math.max(1, Math.hypot(neckVecX, neckVecY));
+  const downY = neckVecY / Math.max(1, Math.hypot(neckVecX, neckVecY));
+  const rightX = Math.cos(shAngle);
+  const rightY = Math.sin(shAngle);
+
+  const pt = (alongFrac: number, sideFrac: number) => ({
+    x: chin.x + downX * (neckLen * alongFrac) + rightX * (shoulderW * sideFrac),
+    y: chin.y + downY * (neckLen * alongFrac) + rightY * (shoulderW * sideFrac),
+  });
+
+  const v = [
+    pt(0.02, -0.13),
+    pt(0.0, 0.0),
+    pt(0.02, 0.13),
+
+    pt(0.42, -0.145),
+    pt(0.46, 0.0),
+    pt(0.42, 0.145),
+
+    pt(0.88, -0.24),
+    pt(0.94, -0.11),
+    pt(1.0, 0.0),
+    pt(0.94, 0.11),
+    pt(0.88, 0.24),
+  ];
+
+  const edges: [number, number][] = [
+    [0, 1], [1, 2],
+    [0, 3], [1, 3], [1, 4], [1, 5], [2, 5],
+    [3, 4], [4, 5],
+    [3, 6], [3, 7], [4, 7], [4, 8], [4, 9], [5, 9], [5, 10],
+    [6, 7], [7, 8], [8, 9], [9, 10],
+  ];
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.beginPath();
+  for (const [a, b] of edges) {
+    ctx.moveTo(v[a].x, v[a].y);
+    ctx.lineTo(v[b].x, v[b].y);
+  }
+  ctx.strokeStyle = HALO;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(239, 236, 228, 0.88)';
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+
+  for (const node of v) {
+    ctx.fillStyle = '#0C0D0E';
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = IVORY;
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
