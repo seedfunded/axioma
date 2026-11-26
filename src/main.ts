@@ -48,16 +48,16 @@ function mountLayout() {
   root.innerHTML = `
     <header class="instrument-bar">
       <div class="brand">
-        <svg class="brand__logo" viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
-          <circle cx="14" cy="14" r="11.5" fill="none" stroke="rgba(239, 236, 228, 0.34)" stroke-width="0.9"/>
-          <line x1="14" y1="1.5" x2="14" y2="3.8" stroke="rgba(200, 162, 90, 0.75)" stroke-width="0.9"/>
-          <line x1="14" y1="24.2" x2="14" y2="26.5" stroke="rgba(200, 162, 90, 0.75)" stroke-width="0.9"/>
-          <line x1="1.5" y1="14" x2="3.8" y2="14" stroke="rgba(200, 162, 90, 0.75)" stroke-width="0.9"/>
-          <line x1="24.2" y1="14" x2="26.5" y2="14" stroke="rgba(200, 162, 90, 0.75)" stroke-width="0.9"/>
-          <path d="M14 5.8 L20.4 20.6 M14 5.8 L7.6 20.6" fill="none" stroke="#EFECE4" stroke-width="1.35" stroke-linecap="round"/>
-          <path d="M8.6 16.8 Q14 12.2 19.4 16.8" fill="none" stroke="#C8A25A" stroke-width="1.2" stroke-linecap="round"/>
-          <circle cx="14" cy="5.8" r="1.7" fill="#D94E2A"/>
-          <circle cx="14" cy="14.6" r="1.3" fill="#EFECE4"/>
+        <svg class="brand__logo" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+          <circle cx="14" cy="14" r="11.5" fill="none" stroke="rgba(17, 17, 17, 0.28)" stroke-width="0.9"/>
+          <line x1="14" y1="1.5" x2="14" y2="3.8" stroke="rgba(17, 17, 17, 0.55)" stroke-width="0.9"/>
+          <line x1="14" y1="24.2" x2="14" y2="26.5" stroke="rgba(17, 17, 17, 0.55)" stroke-width="0.9"/>
+          <line x1="1.5" y1="14" x2="3.8" y2="14" stroke="rgba(17, 17, 17, 0.55)" stroke-width="0.9"/>
+          <line x1="24.2" y1="14" x2="26.5" y2="14" stroke="rgba(17, 17, 17, 0.55)" stroke-width="0.9"/>
+          <path d="M14 5.8 L20.4 20.6 M14 5.8 L7.6 20.6" fill="none" stroke="#111111" stroke-width="1.45" stroke-linecap="round"/>
+          <path d="M8.6 16.8 Q14 12.2 19.4 16.8" fill="none" stroke="rgba(17, 17, 17, 0.55)" stroke-width="1.15" stroke-linecap="round"/>
+          <circle cx="14" cy="5.8" r="1.7" fill="#D4381A"/>
+          <circle cx="14" cy="14.6" r="1.25" fill="#111111"/>
         </svg>
         <span class="brand__name">Axioma</span>
         <span class="brand__subtitle">Spatial Mathematics Observatory</span>
