@@ -29,7 +29,7 @@ const state: AppState = {
     sketchColor: '#EFECE4',
     eraserActive: false,
     blinkPulsesEnabled: true,
-    epicycleHarmonics: 48,
+    epicycleHarmonics: 96,
     isDrawingStroke: false,
     strokePoints: [],
     blinkPhaseStep: 0,
