@@ -134,6 +134,7 @@ export class PlaygroundLayerRenderer {
   private strokeBloomStartMs = 0;
   private strokeTraceStartMs = 0;
   private lastSampledProgress = 0;
+  private livePhaseAngle = 0;
   private lastGlyphSpawnMs = 0;
   private glyphIdx = 0;
   private ripples: HarmonicRipple[] = [];
@@ -159,6 +160,18 @@ export class PlaygroundLayerRenderer {
 
   public liveLissajous = { a: 3, b: 2, delta: Math.PI / 2 };
   public liveRose = { n: 5, d: 3 };
+
+  public getSketchTelemetry() {
+    const active = this.solvedStrokes[this.activeSolvedIdx];
+    return {
+      drawnStrokes: this.drawnStrokes,
+      activeStroke: this.activeStroke,
+      activeSolvedIdx: this.activeSolvedIdx,
+      activeTerms: active ? active.terms : this.solvedStrokes[0]?.terms ?? [],
+      activePhaseAngle: this.livePhaseAngle,
+      isPlaying: this.solvedStrokes.length > 0 && this.lastSampledProgress > 0 && this.singleOutro === null,
+    };
+  }
 
   public clearEpicycles(): void {
     this.drawnStrokes = [];
@@ -1188,6 +1201,7 @@ export class PlaygroundLayerRenderer {
         : Math.max(0, Math.min(1, (nowMs - this.strokeTraceStartMs) / current.durationMs));
       const easedProg = easeInOutSine(rawProg);
       const tAngle = easedProg * maxAngle;
+      this.livePhaseAngle = tAngle;
 
       if (!isBlooming && easedProg > this.lastSampledProgress) {
         const subSteps = Math.max(1, Math.min(8, Math.ceil((easedProg - this.lastSampledProgress) * 140)));
