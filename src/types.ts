@@ -135,6 +135,7 @@ export interface TelemetryFrame {
 }
 
 export interface GeometryLayerOptions {
+  faceWeb: boolean;
   bodyPatterns: boolean;
   objectPatterns: boolean;
   constellation: boolean;

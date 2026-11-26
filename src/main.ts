@@ -13,6 +13,7 @@ const state: AppState = {
   showGrid: true,
   mirrorVideo: true,
   geometryLayers: {
+    faceWeb: true,
     bodyPatterns: true,
     objectPatterns: true,
     constellation: true,
@@ -137,6 +138,7 @@ function renderSubbar(subbar: HTMLElement): void {
   } else if (state.activeTab === 'geometry') {
     const g = state.geometryLayers;
     subbar.innerHTML = `
+      <button class="chip-toggle chip-toggle--accent ${g.faceWeb ? 'is-on' : ''}" data-geo="faceWeb">Face Web</button>
       <button class="chip-toggle chip-toggle--accent ${g.bodyPatterns ? 'is-on' : ''}" data-geo="bodyPatterns">Body Patterns</button>
       <button class="chip-toggle chip-toggle--accent ${g.objectPatterns ? 'is-on' : ''}" data-geo="objectPatterns">Entity Patterns</button>
       <button class="chip-toggle chip-toggle--accent ${g.constellation ? 'is-on' : ''}" data-geo="constellation">Constellation</button>
@@ -243,7 +245,7 @@ function bootstrap(): void {
     timestamp: lastFrameMs,
     fps: 60,
     videoAspect: 16 / 9,
-    face: metrics.updateFace(undefined, undefined, {}, lastFrameMs, 16 / 9),
+    face: metrics.updateFace(undefined, undefined, {}, 0, lastFrameMs, 16 / 9),
     hands: [],
     pose: metrics.updatePose(undefined, 16 / 9),
     entities: [],
@@ -282,6 +284,7 @@ function bootstrap(): void {
         vision.faceLandmarks,
         vision.faceMatrix,
         vision.blendshapes,
+        vision.tongueChromaScore,
         nowMs,
         videoAspect,
         (leftEye, rightEye) => {

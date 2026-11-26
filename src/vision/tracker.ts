@@ -12,11 +12,13 @@ import type {
   ObjectPatternKind,
   Vec3,
 } from '../types';
+import { SalientHeldObjectDetector } from './salientObject';
 
 export interface VisionFrameResult {
   faceLandmarks?: Vec3[];
   faceMatrix?: Float32Array | number[];
   blendshapes: Record<string, number>;
+  tongueChromaScore: number;
   handsLandmarks: Vec3[][];
   handedness: string[];
   poseLandmarks?: Vec3[];
@@ -38,57 +40,16 @@ const OBJECT_MODEL_LITE0_URL =
   'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
 
 const ANIMAL_LABELS = new Set([
-  'bird',
-  'cat',
-  'dog',
-  'horse',
-  'sheep',
-  'cow',
-  'elephant',
-  'bear',
-  'zebra',
-  'giraffe',
+  'bird', 'cat', 'dog', 'horse', 'sheep', 'cow', 'elephant', 'bear', 'zebra', 'giraffe',
 ]);
 
-const PLANAR_LABELS = new Set([
-  'cell phone',
-  'laptop',
-  'book',
-  'tv',
-  'keyboard',
-  'remote',
-  'suitcase',
-]);
+// Wall/background classes that frequently fire false positives on shelves/frames
+const HIGH_FP_WALL_LABELS = new Set(['tv', 'refrigerator', 'microwave', 'oven']);
 
-const ORGANIC_LABELS = new Set([
-  'cup',
-  'bottle',
-  'wine glass',
-  'bowl',
-  'vase',
-  'potted plant',
-  'apple',
-  'orange',
-  'banana',
-  'cake',
-  'donut',
-]);
-
-const CIRCULAR_LABELS = new Set([
-  'clock',
-  'sports ball',
-  'frisbee',
-  'umbrella',
-  'bicycle',
-]);
-
-const STRUCTURAL_LABELS = new Set([
-  'chair',
-  'couch',
-  'bed',
-  'dining table',
-  'bench',
-]);
+const PLANAR_LABELS = new Set(['cell phone', 'laptop', 'book', 'tv', 'keyboard', 'remote', 'suitcase']);
+const ORGANIC_LABELS = new Set(['cup', 'bottle', 'wine glass', 'bowl', 'vase', 'potted plant', 'apple', 'orange', 'banana']);
+const CIRCULAR_LABELS = new Set(['clock', 'sports ball', 'frisbee', 'umbrella', 'bicycle']);
+const STRUCTURAL_LABELS = new Set(['chair', 'couch', 'bed', 'dining table', 'bench']);
 
 function classifyTaxonomy(rawLabel: string): EntityCategory {
   const l = rawLabel.toLowerCase();
@@ -109,9 +70,9 @@ function pickPatternForShape(
   if (CIRCULAR_LABELS.has(l)) return 'vesica';
   if (STRUCTURAL_LABELS.has(l)) return 'honeycomb';
 
-  // Fallback by geometric aspect ratio so each distinct object gets a fitting pattern
   const aspect = Math.max(box.w, box.h) / Math.max(1e-4, Math.min(box.w, box.h));
-  if (aspect > 1.45 && aspect < 2.2) return 'golden-grid';
+  if (aspect > 1.85) return 'phyllotaxis'; // tall bottle / flask
+  if (aspect > 1.35) return 'golden-grid'; // rectangular phone / book
   const cycle: ObjectPatternKind[] = ['platonic', 'vesica', 'phyllotaxis', 'honeycomb', 'golden-grid'];
   return cycle[index % cycle.length];
 }
@@ -161,6 +122,7 @@ export class VisionTracker {
   private handLandmarker: HandLandmarker | null = null;
   private poseLandmarker: PoseLandmarker | null = null;
   private objectDetector: ObjectDetector | null = null;
+  private readonly salientDetector = new SalientHeldObjectDetector();
 
   private lastVideoTime = -1;
   private lastObjectDetectMs = 0;
@@ -179,7 +141,7 @@ export class VisionTracker {
     onProgress?.('Loading WebAssembly vision runtime…');
     const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
 
-    onProgress?.('Calibrating facial geometry & tongue/expression blendshapes…');
+    onProgress?.('Calibrating facial geometry & oral/tongue analyzer…');
     this.faceLandmarker = await this.createFaceLandmarker(vision, 'GPU').catch(
       () => this.createFaceLandmarker(vision, 'CPU')
     );
@@ -194,7 +156,7 @@ export class VisionTracker {
       () => this.createPoseLandmarker(vision, 'CPU')
     );
 
-    onProgress?.('Calibrating multi-entity analyzer (Humans / Objects / Animals)…');
+    onProgress?.('Calibrating hybrid multi-entity analyzer…');
     this.objectDetector = await this.createObjectDetector(
       vision,
       OBJECT_MODEL_LITE2_URL,
@@ -251,8 +213,8 @@ export class VisionTracker {
     return ObjectDetector.createFromOptions(vision, {
       baseOptions: { modelAssetPath: modelUrl, delegate },
       runningMode: 'VIDEO',
-      maxResults: 10,
-      scoreThreshold: 0.28,
+      maxResults: 12,
+      scoreThreshold: 0.16,
     });
   }
 
@@ -283,11 +245,36 @@ export class VisionTracker {
 
     const faceMatrix = faceRes.facialTransformationMatrixes?.[0]?.data;
 
-    // Extract neural ARKit blendshapes (includes tongueOut, jawOpen, etc.)
     const blendshapes: Record<string, number> = {};
     const cats = faceRes.faceBlendshapes?.[0]?.categories ?? [];
     for (const c of cats) {
       blendshapes[c.categoryName] = c.score;
+    }
+
+    // Measure oral/tongue chroma whenever mouth is open
+    let tongueChromaScore = 0;
+    let faceBounds: { x: number; y: number; w: number; h: number } | null = null;
+    if (faceLandmarks && faceLandmarks.length > 400) {
+      let minX = 1; let maxX = 0; let minY = 1; let maxY = 0;
+      for (const p of faceLandmarks) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      faceBounds = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+
+      const jawOpen = blendshapes['jawOpen'] ?? 0;
+      if (jawOpen > 0.22) {
+        tongueChromaScore = this.salientDetector.measureTonguePresence(
+          video,
+          mirror,
+          faceLandmarks[13],
+          faceLandmarks[14],
+          faceLandmarks[78],
+          faceLandmarks[308]
+        );
+      }
     }
 
     const rawHands = (handRes.landmarks ?? []).map((hand) => hand.map(mapPoint));
@@ -306,8 +293,8 @@ export class VisionTracker {
     const poseLandmarks = rawPose ? smoothLandmarks(this.prevPose, rawPose, 0.56) : undefined;
     this.prevPose = poseLandmarks;
 
-    // Accurate multi-frame confirmed & NMS-filtered entity analyzer
-    if (detectEntities && this.objectDetector && nowMs - this.lastObjectDetectMs > 125) {
+    // Hybrid Dual-Engine Entity Detection (Neural EfficientDet-Lite2 + Held-Object Foreground Segmenter)
+    if (detectEntities && this.objectDetector && nowMs - this.lastObjectDetectMs > 115) {
       this.lastObjectDetectMs = nowMs;
       const objRes = this.objectDetector.detectForVideo(video, nowMs);
       const vw = video.videoWidth;
@@ -322,12 +309,10 @@ export class VisionTracker {
         const rawLabel = cat.categoryName.toLowerCase();
         const category = classifyTaxonomy(rawLabel);
 
-        // Strict accuracy thresholds to reject background wall/shelf false positives
-        // Objects near a detected hand get a slight boost since the user is holding them
         const normW = bbox.width / vw;
         const normH = bbox.height / vh;
         const area = normW * normH;
-        if (area < 0.006 || (category === 'object' && area > 0.65)) continue;
+        if (area < 0.005 || (category === 'object' && area > 0.65)) continue;
 
         const normX = mirror
           ? 1 - (bbox.originX + bbox.width) / vw
@@ -345,17 +330,18 @@ export class VisionTracker {
           if (!palm) return false;
           const cx = box.x + box.w * 0.5;
           const cy = box.y + box.h * 0.5;
-          return Math.hypot(palm.x - cx, palm.y - cy) < 0.24;
+          return Math.hypot(palm.x - cx, palm.y - cy) < 0.28;
         });
 
-        const minScore =
-          category === 'human'
-            ? 0.42
-            : category === 'animal'
-              ? 0.36
-              : nearHand
-                ? 0.28
-                : 0.38;
+        // Smart per-class thresholds:
+        // - Suppress wall/shelf "tv/refrigerator" ghosts unless very confident (>= 0.55)
+        // - Catch held objects (bottles, flasks, phones at any angle) reliably (>= 0.17)
+        // - Catch room objects & animals cleanly (>= 0.28)
+        let minScore = 0.28;
+        if (category === 'human') minScore = 0.42;
+        else if (category === 'animal') minScore = 0.30;
+        else if (HIGH_FP_WALL_LABELS.has(rawLabel)) minScore = nearHand ? 0.38 : 0.55;
+        else if (nearHand) minScore = 0.17;
 
         if (cat.score < minScore) continue;
 
@@ -367,21 +353,41 @@ export class VisionTracker {
         });
       }
 
-      // Non-Maximum Suppression (NMS) per category so one entity never double-counts
+      // Engine B: Held-object foreground contour fallback for ANY unrecognized held item
+      const existingObjBoxes = rawCandidates
+        .filter((c) => c.category === 'object')
+        .map((c) => c.box);
+      const heldBoxes = this.salientDetector.detectHeldObjects(
+        video,
+        mirror,
+        handsLandmarks,
+        existingObjBoxes,
+        faceBounds
+      );
+      for (const hb of heldBoxes) {
+        rawCandidates.push({
+          category: 'object',
+          rawLabel: 'held-object',
+          score: 0.62,
+          box: hb,
+        });
+      }
+
+      // Non-Maximum Suppression (NMS)
       rawCandidates.sort((a, b) => b.score - a.score);
       const kept: RawCandidate[] = [];
       for (const cand of rawCandidates) {
         const overlaps = kept.some(
-          (k) => k.category === cand.category && boxIoU(k.box, cand.box) > 0.42
+          (k) => k.category === cand.category && boxIoU(k.box, cand.box) > 0.38
         );
         if (!overlaps) kept.push(cand);
       }
 
-      // Match against persistent tracks (requires 2+ consecutive hits to confirm -> eliminates flicker/ghosts)
+      // Persistent tracking (2-hit confirmation eliminates single-frame ghosts)
       const matchedTrackIds = new Set<number>();
       for (const cand of kept) {
         let bestTrack: TrackedSlot | null = null;
-        let bestIoU = 0.22;
+        let bestIoU = 0.18;
         for (const tr of this.tracks) {
           if (tr.category !== cand.category || matchedTrackIds.has(tr.id)) continue;
           const iou = boxIoU(tr.box, cand.box);
@@ -393,7 +399,7 @@ export class VisionTracker {
 
         if (bestTrack) {
           matchedTrackIds.add(bestTrack.id);
-          const a = 0.48;
+          const a = 0.5;
           bestTrack.box = {
             x: bestTrack.box.x * (1 - a) + cand.box.x * a,
             y: bestTrack.box.y * (1 - a) + cand.box.y * a,
@@ -411,22 +417,19 @@ export class VisionTracker {
             rawLabel: cand.rawLabel,
             score: cand.score,
             box: cand.box,
-            hits: 1,
+            hits: cand.rawLabel === 'held-object' ? 2 : 1,
             lastSeenMs: nowMs,
           });
         }
       }
 
-      // Expire stale tracks
-      this.tracks = this.tracks.filter((tr) => nowMs - tr.lastSeenMs < 550);
+      this.tracks = this.tracks.filter((tr) => nowMs - tr.lastSeenMs < 600);
     }
 
-    // Build cleanly numbered entities: HUMAN 1, HUMAN 2... | OBJECT 1, OBJECT 2... | ANIMAL 1, ANIMAL 2...
     const confirmed = detectEntities
       ? this.tracks.filter((tr) => tr.hits >= 2)
       : [];
 
-    // Sort left-to-right within each category for stable, intuitive numbering
     confirmed.sort((a, b) => a.box.x - b.box.x);
 
     const entities: DetectedEntity[] = [];
@@ -471,16 +474,13 @@ export class VisionTracker {
       }
     }
 
-    // Guarantee primary tracked human is always counted accurately even if detector misses close-up crop
-    const totalHumans = Math.max(
-      humanIdx,
-      faceLandmarks || poseLandmarks ? 1 : 0
-    );
+    const totalHumans = Math.max(humanIdx, faceLandmarks || poseLandmarks ? 1 : 0);
 
     return {
       faceLandmarks,
       faceMatrix,
       blendshapes,
+      tongueChromaScore,
       handsLandmarks,
       handedness,
       poseLandmarks,
