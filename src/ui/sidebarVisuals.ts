@@ -277,6 +277,8 @@ export class SidebarMathVisuals {
   private twinAnchorX = 0.5;
   private twinAnchorY = 0.5;
   private twinScale = 1.0;
+  private smoothCamYaw = 0;
+  private smoothCamPitch = -0.06;
 
   /**
    * Geometry Tab: Live 3D Spatial Twin of whatever the camera sees (Face + Neck + Shoulders + Arms + Hands).
@@ -287,7 +289,6 @@ export class SidebarMathVisuals {
   private drawLive3DSpatialTwin(frame: TelemetryFrame): void {
     const ctx = this.geoCtx;
     const { w, h } = this.prepareCanvas(this.geometryCanvas, ctx, 380, 238);
-    const tSec = frame.timestamp * 0.001;
     const aspect = frame.videoAspect || 16 / 9;
 
     const hasFace = frame.face.detected && frame.face.landmarks.length > 450;
@@ -350,9 +351,13 @@ export class SidebarMathVisuals {
     this.twinAnchorY += (targetAy - this.twinAnchorY) * 0.16;
     this.twinScale += (targetScale - this.twinScale) * 0.12;
 
-    // Gentle sculptural orbital parallax camera so real 3D nose/jaw/shoulder depth is immediately visible
-    const camYaw = Math.sin(tSec * 0.55) * 0.36;
-    const camPitch = -0.1 + Math.cos(tSec * 0.4) * 0.04;
+    // 1:1 reactive 3D camera: stays completely still when you are still, follows your real movement smoothly
+    const targetYaw = hasFace ? Math.max(-0.45, Math.min(0.45, (frame.face.yawDeg * Math.PI) / 180 * 0.38)) : 0;
+    const targetPitch = hasFace ? Math.max(-0.32, Math.min(0.32, (frame.face.pitchDeg * Math.PI) / 180 * 0.28 - 0.06)) : -0.06;
+    this.smoothCamYaw += (targetYaw - this.smoothCamYaw) * 0.18;
+    this.smoothCamPitch += (targetPitch - this.smoothCamPitch) * 0.18;
+    const camYaw = this.smoothCamYaw;
+    const camPitch = this.smoothCamPitch;
     const cY = Math.cos(camYaw), sY = Math.sin(camYaw);
     const cX = Math.cos(camPitch), sX = Math.sin(camPitch);
 
@@ -598,7 +603,7 @@ export class SidebarMathVisuals {
       (hasPose ? 6 : 0) +
       frame.hands.length * 21;
     ctx.fillText(`MESH  V=${vertTotal}`, 4, 12);
-    ctx.fillText(`ORBIT  ${((camYaw * 180) / Math.PI).toFixed(1)}°`, 4, h - 5);
+    ctx.fillText('TRACKING  1:1', 4, h - 5);
     ctx.textAlign = 'right';
     ctx.fillText(
       hasFace
