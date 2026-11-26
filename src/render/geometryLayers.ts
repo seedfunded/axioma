@@ -10,7 +10,8 @@ import { PHI } from '../math/metrics';
 import {
   drawAlignedMobiusStrip,
   drawContinuousSquareSpiral,
-  drawStellatedDodecahedron,
+  drawInfinityTriangleLoops,
+  drawNeckFacetGrid,
   drawTrefoilKnot,
 } from './mathSculptures';
 
@@ -247,13 +248,6 @@ export class GeometryLayerRenderer {
       };
     }
 
-    const neckVecX = shMid.x - neckTop.x;
-    const neckVecY = shMid.y - neckTop.y;
-    const neckLen = Math.max(shoulderW * 0.16, Math.hypot(neckVecX, neckVecY));
-    const neckCenter = lerpPt(neckTop, shMid, 0.52);
-    // Perpendicular to neck axis so the Möbius strip wraps cleanly around the neck in any tilt
-    const neckWrapAngle = Math.atan2(neckVecY, neckVecX) - Math.PI * 0.5;
-
     // 0. Delicate structural alignment chords threading neck, torso, and arms
     ctx.save();
     ctx.strokeStyle = 'rgba(200, 162, 90, 0.24)';
@@ -271,29 +265,19 @@ export class GeometryLayerRenderer {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 1. NECK — Pose-Locked 3D Parametric Möbius Strip wrapping cleanly around the neck
-    drawAlignedMobiusStrip(
-      ctx,
-      neckCenter.x,
-      neckCenter.y,
-      Math.max(shoulderW * 0.22, neckLen * 0.72),
-      Math.max(12, Math.min(shoulderW * 0.10, neckLen * 0.34)),
-      neckWrapAngle,
-      tSec,
-      0.38
-    );
+    // 1. NECK — Clean Low-Poly Biometric Facet Grid locked strictly from chin to collarbone
+    drawNeckFacetGrid(ctx, neckTop, shMid, shoulderW, shAngle);
 
-    // 2. FULL CHEST — Generous 3D Small Stellated Dodecahedron {5/2, 5}
-    const chestCenter = lerpPt(shMid, hipMid, 0.34);
-    const yawRad = frame.face.detected ? ((frame.face.yawDeg * Math.PI) / 180) * 0.4 : 0;
-    drawStellatedDodecahedron(
+    // 2. FULL CHEST TO LOWER UPPER BODY — Full-Scale Infinity Triangle Loops
+    //    Centered cleanly on the torso (50% down shMid->hipMid) so it covers chest through waist
+    const torsoCenter = lerpPt(shMid, hipMid, 0.50);
+    drawInfinityTriangleLoops(
       ctx,
-      chestCenter.x,
-      chestCenter.y,
-      Math.min(shoulderW * 0.50, torsoLen * 0.39),
-      tSec,
-      yawRad,
-      shAngle
+      torsoCenter.x,
+      torsoCenter.y,
+      Math.max(shoulderW * 0.62, torsoLen * 0.52),
+      shAngle,
+      tSec
     );
 
     // 3. Upper Arms (Shoulder -> Elbow) — Two Bone-Aligned Continuous Square Spirals per arm

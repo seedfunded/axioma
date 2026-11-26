@@ -223,7 +223,7 @@ export class KatexInspector {
     const rows: string[] = [];
     if (frame.face.detected || frame.pose.detected) {
       rows.push(
-        `<div class="object-row"><span>HUMAN 1</span><span class="object-row__pat">Stellated Dodecahedron · Möbius · Spirals</span></div>`
+        `<div class="object-row"><span>HUMAN 1</span><span class="object-row__pat">Neck Grid · Infinity Triangles · Spirals</span></div>`
       );
     }
     for (const e of nonPrimary) {
