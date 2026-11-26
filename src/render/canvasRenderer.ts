@@ -98,20 +98,19 @@ export class CanvasRenderer {
       this.drawDraftingGrid(ctx, w, h, state.pureGeometry ? 0.11 : 0.05);
     }
 
-    // 4. Tab-specific mathematical & geometric overlays
+    // 4. Strict per-tab domain separation:
+    //    01 Equations -> kinematic lines, anatomical mesh, mouth/tongue parabola, dimensional calipers
+    //    02 Geometry  -> pure sacred & natural geometric patterns/shapes ONLY (no wireframe lines!)
+    //    03 Playground -> pure interactive parametric & Fourier math toys ONLY
     if (state.activeTab === 'equations') {
-      // Full sculptural body/arm mesh + elbow angles + face/hand equations + object dimensional calipers
       renderAnatomicalBodyMesh(ctx, vp, frame.pose, frame.face, 0.92);
       this.drawElbowAngleCallouts(ctx, vp, frame);
       this.drawEquationAnchors(ctx, vp, frame);
-      this.drawObjectEquationCalipers(ctx, vp, frame);
+      this.drawMouthTongueEquations(ctx, vp, frame);
+      this.drawEntityEquationCalipers(ctx, vp, frame);
     } else if (state.activeTab === 'geometry') {
-      renderAnatomicalBodyMesh(ctx, vp, frame.pose, frame.face, 0.88);
       this.geometry.render(ctx, vp, frame, state.geometryLayers);
-      this.drawRefinedHandSkeleton(ctx, vp, frame, 0.78);
     } else if (state.activeTab === 'playground') {
-      renderAnatomicalBodyMesh(ctx, vp, frame.pose, frame.face, 0.45);
-      this.drawRefinedHandSkeleton(ctx, vp, frame, 0.52);
       this.playground.render(ctx, w, h, vp, frame, state.playground);
     }
 
@@ -283,34 +282,114 @@ export class CanvasRenderer {
   }
 
   /**
-   * In Equations tab, draws architectural dimensional calipers, diagonal aspect ratio,
-   * and golden-ratio comparison directly on each detected surrounding object (e.g. phone).
+   * Draws live mouth aperture caliper (MAR) and fitted parabolic tongue curve when
+   * the mouth opens or tongue is extended.
    */
-  private drawObjectEquationCalipers(
+  private drawMouthTongueEquations(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
     frame: TelemetryFrame
   ): void {
-    if (frame.objects.length === 0) return;
+    if (!frame.face.detected) return;
+    const m = frame.face.mouth;
+    if (!m.isMouthOpen && !m.isTongueOut) return;
+
+    const uX = vp.dx + m.upperLip.x * vp.drawW;
+    const uY = vp.dy + m.upperLip.y * vp.drawH;
+    const lX = vp.dx + m.lowerLip.x * vp.drawW;
+    const lY = vp.dy + m.lowerLip.y * vp.drawH;
+    const cLX = vp.dx + m.leftCorner.x * vp.drawW;
+    const cLY = vp.dy + m.leftCorner.y * vp.drawH;
+    const cRX = vp.dx + m.rightCorner.x * vp.drawW;
+    const cRY = vp.dy + m.rightCorner.y * vp.drawH;
+
+    const mouthW = Math.max(20, Math.hypot(cRX - cLX, cRY - cLY));
+    const accent = m.isTongueOut ? CARMINE : OCHRE;
 
     ctx.save();
-    for (const obj of frame.objects) {
-      const x = vp.dx + obj.box.x * vp.drawW;
-      const y = vp.dy + obj.box.y * vp.drawH;
-      const w = obj.box.w * vp.drawW;
-      const h = obj.box.h * vp.drawH;
-      const aspect = Math.max(w, h) / Math.max(1, Math.min(w, h));
+    // Horizontal & vertical oral aperture calipers
+    ctx.strokeStyle = HALO;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(cLX, cLY); ctx.lineTo(cRX, cRY);
+    ctx.moveTo(uX, uY); ctx.lineTo(lX, lY);
+    ctx.stroke();
 
-      // Architectural caliper bounding frame + diagonal vector
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Parabolic tongue extension curve y = a(x - x0)^2 + y0
+    if (m.isTongueOut) {
+      const cx = (uX + lX) * 0.5;
+      const depth = mouthW * (0.55 + m.tongueOut * 0.5);
+      ctx.strokeStyle = HALO;
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.moveTo(cLX + mouthW * 0.14, (cLY + lY) * 0.5);
+      ctx.quadraticCurveTo(cx, lY + depth, cRX - mouthW * 0.14, (cRY + lY) * 0.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = CARMINE;
+      ctx.lineWidth = 1.45;
+      ctx.stroke();
+
+      // Axis of symmetry vector down the tongue midline
+      ctx.strokeStyle = IVORY;
+      ctx.lineWidth = 0.9;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, uY);
+      ctx.lineTo(cx, lY + depth * 0.55);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      this.drawPrecisionJoint(ctx, cx, lY + depth * 0.55, 3.5, CARMINE);
+      this.drawMicroPill(
+        ctx,
+        cRX + 10,
+        lY + 8,
+        `TONGUE ${(m.tongueOut * 100).toFixed(0)}% · MAR ${m.mar.toFixed(2)}`,
+        CARMINE
+      );
+    } else {
+      this.drawMicroPill(ctx, cRX + 10, lY + 4, `MAR ${m.mar.toFixed(2)}`, OCHRE);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draws architectural dimensional calipers with universal taxonomic IDs
+   * (OBJECT 1, OBJECT 2, ANIMAL 1, HUMAN 2) in Equations mode.
+   */
+  private drawEntityEquationCalipers(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    frame: TelemetryFrame
+  ): void {
+    if (frame.entities.length === 0) return;
+
+    ctx.save();
+    for (const ent of frame.entities) {
+      if (ent.category === 'human' && ent.index === 1 && (frame.face.detected || frame.pose.detected)) {
+        continue;
+      }
+      const x = vp.dx + ent.box.x * vp.drawW;
+      const y = vp.dy + ent.box.y * vp.drawH;
+      const w = ent.box.w * vp.drawW;
+      const h = ent.box.h * vp.drawH;
+      const aspect = Math.max(w, h) / Math.max(1, Math.min(w, h));
+      const color = ent.category === 'animal' ? CELADON : OCHRE;
+
       ctx.strokeStyle = HALO;
       ctx.lineWidth = 2.2;
       ctx.strokeRect(x, y, w, h);
 
-      ctx.strokeStyle = 'rgba(200, 162, 90, 0.78)';
+      ctx.strokeStyle = color;
       ctx.lineWidth = 0.95;
       ctx.strokeRect(x, y, w, h);
 
-      ctx.strokeStyle = 'rgba(239, 236, 228, 0.48)';
+      ctx.strokeStyle = 'rgba(239, 236, 228, 0.45)';
       ctx.setLineDash([3, 4]);
       ctx.beginPath();
       ctx.moveTo(x, y);
@@ -322,8 +401,8 @@ export class CanvasRenderer {
         ctx,
         x,
         Math.max(24, y - 6),
-        `${obj.label.toUpperCase()} · r=${aspect.toFixed(2)}`,
-        OCHRE
+        `${ent.displayName} · r=${aspect.toFixed(2)}`,
+        color
       );
     }
     ctx.restore();
@@ -388,7 +467,7 @@ export class CanvasRenderer {
           ctx,
           bx,
           Math.max(24, by - 8),
-          `EAR ${frame.face.earAvg.toFixed(3)} · BLINKS ${frame.face.blinkCount}`,
+          `HUMAN 1 · EAR ${frame.face.earAvg.toFixed(3)} · B:${frame.face.blinkCount}`,
           eyeColor
         );
       }
@@ -494,28 +573,17 @@ export class CanvasRenderer {
     ctx.fillStyle = 'rgba(239, 236, 228, 0.55)';
     ctx.font = '500 10px "IBM Plex Mono", monospace';
     ctx.fillText(
-      `OPTICAL FIELD · ${frame.fps.toFixed(0)} FPS · E_k ${frame.motion.kineticEnergy.toFixed(1)}`,
+      `OPTICAL FIELD · ${frame.fps.toFixed(0)} FPS · H:${frame.counts.humans} O:${frame.counts.objects} A:${frame.counts.animals}`,
       m + 18,
       m + 11
     );
 
-    if (frame.face.isBlinking) {
+    if (frame.face.mouth.isTongueOut) {
+      ctx.fillStyle = CARMINE;
+      ctx.fillText('● TONGUE DETECTED', w - m - 132, m + 11);
+    } else if (frame.face.isBlinking) {
       ctx.fillStyle = CARMINE;
       ctx.fillText('● BLINK EVENT', w - m - 102, m + 11);
-    } else if (frame.objects.length > 0) {
-      ctx.fillStyle = OCHRE;
-      ctx.fillText(
-        `● ${frame.objects.length} SCENE OBJECT${frame.objects.length > 1 ? 'S' : ''}`,
-        w - m - 134,
-        m + 11
-      );
-    } else if (frame.hands.length > 0) {
-      ctx.fillStyle = OCHRE;
-      ctx.fillText(
-        `● ${frame.hands.length} HAND VECTOR${frame.hands.length > 1 ? 'S' : ''}`,
-        w - m - 122,
-        m + 11
-      );
     }
     ctx.restore();
   }

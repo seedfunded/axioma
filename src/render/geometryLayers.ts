@@ -1,6 +1,5 @@
-import { Delaunay } from 'd3-delaunay';
 import type {
-  DetectedSceneObject,
+  DetectedEntity,
   GeometryLayerOptions,
   TelemetryFrame,
   Vec2,
@@ -13,14 +12,6 @@ const CARMINE = '#D94E2A';
 const CELADON = '#5C9B8A';
 const OCHRE = '#C8A25A';
 const OBSIDIAN_HALO = 'rgba(12, 13, 14, 0.58)';
-
-const STRUCTURAL_FACE_INDICES = [
-  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379,
-  378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127,
-  162, 21, 54, 103, 67, 109, 33, 133, 159, 145, 362, 263, 386, 374, 1, 4, 6,
-  168, 197, 195, 5, 61, 291, 13, 14, 70, 105, 107, 336, 296, 300,
-];
-
 const GOLDEN_ANGLE_RAD = Math.PI * (3 - Math.sqrt(5)); // ~137.5077°
 
 interface TrailPoint {
@@ -32,7 +23,7 @@ interface TrailPoint {
 interface ConstellationNode {
   x: number;
   y: number;
-  kind: 'face' | 'hand' | 'object';
+  kind: 'human' | 'hand' | 'object' | 'animal';
 }
 
 export class GeometryLayerRenderer {
@@ -58,126 +49,312 @@ export class GeometryLayerRenderer {
       this.drawVectorField(ctx, vp, frame);
     }
 
-    // 1. Distinct sacred/natural geometric patterns for EACH detected surrounding object
-    if (options.objectPatterns && frame.objects.length > 0) {
-      for (const obj of frame.objects) {
-        this.drawObjectPattern(ctx, vp, obj, tSec);
-      }
+    // 1. Pure Sacred & Natural Geometric Patterns on Human Body, Arms, Hands, & Mouth/Tongue
+    //    (Zero stick lines or wireframe meshes in Geometry mode!)
+    if (options.bodyPatterns) {
+      this.drawBodySacredGeometry(ctx, vp, frame, tSec);
+      this.drawHandSacredMandalas(ctx, vp, frame, tSec);
+      this.drawOralGeometry(ctx, vp, frame, tSec);
     }
 
-    // 2. Clean local Delaunay triangulation (computed separately per face and per hand
-    //    so zero messy lines bridge across empty background air!)
-    if (options.delaunay) {
-      if (frame.face.detected) {
-        const facePts: [number, number][] = [];
-        for (const idx of STRUCTURAL_FACE_INDICES) {
-          const p = frame.face.landmarks[idx];
-          if (p) facePts.push([this.projX(p.x, vp), this.projY(p.y, vp)]);
-        }
-        this.drawPrunedDelaunay(ctx, facePts, vp.drawW * 0.14, 'rgba(239, 236, 228, 0.36)');
-      }
-
-      for (const hand of frame.hands) {
-        const handPts: [number, number][] = hand.landmarks.map((p) => [
-          this.projX(p.x, vp),
-          this.projY(p.y, vp),
-        ]);
-        this.drawPrunedDelaunay(ctx, handPts, vp.drawW * 0.14, 'rgba(92, 155, 138, 0.44)');
-      }
-    }
-
-    // 3. Golden Ratio & Fibonacci Spiral anchored to face
+    // 2. Golden Ratio & Fibonacci Spiral on Primary Human Face
     if (options.goldenSpiral && frame.face.detected && frame.face.faceBounds) {
       this.drawGoldenSpiralOverlay(ctx, vp, frame.face.faceBounds);
     }
 
-    // 4. Clean Harmonic Minimum Spanning Tree (MST) connecting all active entities
+    // 3. Per-Entity Sacred Geometric Patterns (OBJECT 1, OBJECT 2, ANIMAL 1, HUMAN 2...)
+    if (options.objectPatterns && frame.entities.length > 0) {
+      for (const ent of frame.entities) {
+        // HUMAN 1 already receives the dedicated full-body + Golden Spiral geometry
+        if (ent.category === 'human' && ent.index === 1 && (frame.face.detected || frame.pose.detected)) {
+          continue;
+        }
+        this.drawEntityPattern(ctx, vp, ent, tSec);
+      }
+    }
+
+    // 4. Clean Harmonic Minimum Spanning Tree (MST) Constellation
     if (options.constellation) {
       this.drawHarmonicConstellation(ctx, vp, frame);
     }
 
-    // 5. Decaying hand trajectory splines
+    // 5. Decaying Hand Trajectory Splines
     if (options.handTrails) {
       this.updateAndDrawTrails(ctx, vp, frame);
     }
   }
 
   /**
-   * Renders Delaunay triangulation with edge-length pruning so no long, messy
-   * stray edges cut across empty air.
+   * Renders pure sacred geometric patterns over the torso (Seed/Flower of Life rosette
+   * + clipped hexagonal lattice) and along the arms (harmonic overlapping Vesica circles).
    */
-  private drawPrunedDelaunay(
+  private drawBodySacredGeometry(
     ctx: CanvasRenderingContext2D,
-    pts: [number, number][],
-    maxEdgePx: number,
-    strokeColor: string
+    vp: VideoViewport,
+    frame: TelemetryFrame,
+    tSec: number
   ): void {
-    if (pts.length < 3) return;
-    const delaunay = Delaunay.from(pts);
-    const { triangles } = delaunay;
+    if (!frame.pose.detected || frame.pose.landmarks.length < 25) return;
+    const lm = frame.pose.landmarks;
+    const ok = (i: number): Vec2 | null => {
+      const p = lm[i];
+      if (!p || p.x < -0.2 || p.x > 1.2 || p.y < -0.2 || p.y > 1.3) return null;
+      return { x: this.projX(p.x, vp), y: this.projY(p.y, vp) };
+    };
 
+    const sL = ok(11);
+    const sR = ok(12);
+    const eL = ok(13);
+    const eR = ok(14);
+    const wL = ok(15);
+    const wR = ok(16);
+    if (!sL || !sR) return;
+
+    const shoulderW = Math.max(56, Math.hypot(sR.x - sL.x, sR.y - sL.y));
+    const chestCx = (sL.x + sR.x) * 0.5;
+    const chestCy = (sL.y + sR.y) * 0.5 + shoulderW * 0.34;
+    const chestR = shoulderW * 0.42;
+
+    // A. Clipped Hexagonal Honeycomb subtly inscribed inside torso silhouette
     ctx.save();
     ctx.beginPath();
-    for (let i = 0; i < triangles.length; i += 3) {
-      const a = pts[triangles[i]];
-      const b = pts[triangles[i + 1]];
-      const c = pts[triangles[i + 2]];
-      const dAB = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      const dBC = Math.hypot(b[0] - c[0], b[1] - c[1]);
-      const dCA = Math.hypot(c[0] - a[0], c[1] - a[1]);
-      if (dAB <= maxEdgePx) {
-        ctx.moveTo(a[0], a[1]);
-        ctx.lineTo(b[0], b[1]);
-      }
-      if (dBC <= maxEdgePx) {
-        ctx.moveTo(b[0], b[1]);
-        ctx.lineTo(c[0], c[1]);
-      }
-      if (dCA <= maxEdgePx) {
-        ctx.moveTo(c[0], c[1]);
-        ctx.lineTo(a[0], a[1]);
-      }
+    ctx.ellipse(chestCx, chestCy + shoulderW * 0.14, shoulderW * 0.52, shoulderW * 0.62, 0, 0, Math.PI * 2);
+    ctx.clip();
+    this.drawHoneycomb(
+      ctx,
+      chestCx - shoulderW * 0.54,
+      chestCy - shoulderW * 0.48,
+      shoulderW * 1.08,
+      shoulderW * 1.24,
+      'rgba(92, 155, 138, 0.24)'
+    );
+    ctx.restore();
+
+    // B. Sacred Flower of Life / 12-Fold Harmonic Rosette centered on sternum
+    ctx.save();
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.55)';
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.arc(chestCx, chestCy, chestR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(239, 236, 228, 0.36)';
+    ctx.beginPath();
+    ctx.arc(chestCx, chestCy, chestR * 0.618, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const petalR = chestR * 0.46;
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.48)';
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + tSec * 0.08;
+      ctx.beginPath();
+      ctx.arc(chestCx + Math.cos(a) * petalR, chestCy + Math.sin(a) * petalR, petalR, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
-    // Soft dark halo for contrast, then crisp architectural hairline
-    ctx.strokeStyle = OBSIDIAN_HALO;
-    ctx.lineWidth = 1.9;
-    ctx.stroke();
-
-    ctx.strokeStyle = strokeColor;
+    // Inscribed sacred hexagram (Star of David / Metatron core)
+    ctx.strokeStyle = 'rgba(239, 236, 228, 0.44)';
     ctx.lineWidth = 0.85;
-    ctx.stroke();
-
-    // Refined micro-nodes
-    ctx.fillStyle = IVORY;
-    for (const [px, py] of pts) {
+    for (const offset of [0, Math.PI]) {
       ctx.beginPath();
-      ctx.arc(px, py, 1.35, 0, Math.PI * 2);
-      ctx.fill();
+      for (let k = 0; k < 3; k++) {
+        const a = offset - Math.PI / 2 + (k * Math.PI * 2) / 3;
+        const px = chestCx + Math.cos(a) * chestR * 0.86;
+        const py = chestCy + Math.sin(a) * chestR * 0.86;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // C. Arm Harmonic Vesica Chains (overlapping sacred circles along upper arms & forearms)
+    const drawArmVesicaChain = (a: Vec2 | null, b: Vec2 | null, baseR: number) => {
+      if (!a || !b) return;
+      const steps = 4;
+      ctx.save();
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const x = a.x + (b.x - a.x) * t;
+        const y = a.y + (b.y - a.y) * t;
+        const r = baseR * (1 - t * 0.24);
+
+        ctx.strokeStyle = OBSIDIAN_HALO;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(200, 162, 90, 0.52)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+
+        // Inner inscribed diamond
+        ctx.strokeStyle = 'rgba(239, 236, 228, 0.35)';
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(x, y - r * 0.55);
+        ctx.lineTo(x + r * 0.55, y);
+        ctx.lineTo(x, y + r * 0.55);
+        ctx.lineTo(x - r * 0.55, y);
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    drawArmVesicaChain(sL, eL, shoulderW * 0.16);
+    drawArmVesicaChain(eL, wL, shoulderW * 0.12);
+    drawArmVesicaChain(sR, eR, shoulderW * 0.16);
+    drawArmVesicaChain(eR, wR, shoulderW * 0.12);
+  }
+
+  /**
+   * Renders sacred radial mandalas & golden phyllotaxis spirals over each palm
+   * plus geometric fingertip diamonds (replacing skeleton lines in Geometry mode).
+   */
+  private drawHandSacredMandalas(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    frame: TelemetryFrame,
+    tSec: number
+  ): void {
+    const tipIndices = [4, 8, 12, 16, 20];
+
+    for (const hand of frame.hands) {
+      const cx = this.projX(hand.palmCenter.x, vp);
+      const cy = this.projY(hand.palmCenter.y, vp);
+      const wrist = hand.landmarks[0];
+      const midTip = hand.landmarks[12];
+      const palmR =
+        wrist && midTip
+          ? Math.max(
+              28,
+              Math.hypot(
+                (midTip.x - wrist.x) * vp.drawW,
+                (midTip.y - wrist.y) * vp.drawH
+              ) * 0.34
+            )
+          : 38;
+
+      ctx.save();
+      // Concentric Fibonacci palm rings
+      for (const mult of [1.0, 0.618, 0.382]) {
+        ctx.strokeStyle = OBSIDIAN_HALO;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(cx, cy, palmR * mult, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = mult === 1.0 ? CELADON : 'rgba(239, 236, 228, 0.55)';
+        ctx.lineWidth = 0.95;
+        ctx.stroke();
+      }
+
+      // Rotating 5-fold golden pentagram inscribed in palm
+      ctx.strokeStyle = 'rgba(200, 162, 90, 0.72)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      for (let i = 0; i <= 5; i++) {
+        const idx = (i * 2) % 5;
+        const a = (idx * Math.PI * 2) / 5 + tSec * 0.35;
+        const px = cx + Math.cos(a) * palmR * 0.95;
+        const py = cy + Math.sin(a) * palmR * 0.95;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      // Delicate geometric orbits at each fingertip
+      for (const ti of tipIndices) {
+        const p = hand.landmarks[ti];
+        if (!p) continue;
+        const fx = this.projX(p.x, vp);
+        const fy = this.projY(p.y, vp);
+
+        ctx.strokeStyle = IVORY;
+        ctx.lineWidth = 0.95;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 5.5, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = CARMINE;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Renders a living concentric parabolic / vesica harmonic wave over the mouth
+   * whenever the mouth opens or the tongue is extended.
+   */
+  private drawOralGeometry(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    frame: TelemetryFrame,
+    tSec: number
+  ): void {
+    if (!frame.face.detected) return;
+    const m = frame.face.mouth;
+    if (!m.isMouthOpen && !m.isTongueOut) return;
+
+    const cx = this.projX(m.mouthCenter.x, vp);
+    const cy = this.projY(m.mouthCenter.y, vp);
+    const lX = this.projX(m.leftCorner.x, vp);
+    const rX = this.projX(m.rightCorner.x, vp);
+    const mouthW = Math.max(24, Math.abs(rX - lX));
+    const amp = m.isTongueOut ? mouthW * 0.72 : mouthW * (0.28 + m.mar * 0.5);
+
+    ctx.save();
+    // Concentric parabolic arches mirroring tongue / oral curvature
+    for (let k = 1; k <= 3; k++) {
+      const wScale = 0.55 + k * 0.22;
+      const hScale = amp * (0.45 + k * 0.26);
+      const pulse = 1 + Math.sin(tSec * 4 - k) * 0.05;
+
+      ctx.strokeStyle =
+        m.isTongueOut
+          ? `rgba(217, 78, 42, ${(0.88 - k * 0.2).toFixed(2)})`
+          : `rgba(200, 162, 90, ${(0.75 - k * 0.18).toFixed(2)})`;
+      ctx.lineWidth = 1.25 - k * 0.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - mouthW * 0.5 * wScale, cy);
+      ctx.quadraticCurveTo(cx, cy + hScale * pulse, cx + mouthW * 0.5 * wScale, cy);
+      ctx.stroke();
+    }
+
+    if (m.isTongueOut) {
+      // Sacred vesica oval over extended tongue
+      ctx.strokeStyle = IVORY;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + amp * 0.36, mouthW * 0.26, amp * 0.44, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      this.drawMicroTag(ctx, cx - 44, cy + amp * 0.95 + 14, 'TONGUE · PARABOLIC ARCH', CARMINE);
     }
     ctx.restore();
   }
 
-  /**
-   * Renders a distinct natural/sacred geometric pattern tailored to each detected object.
-   */
-  private drawObjectPattern(
+  private drawEntityPattern(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
-    obj: DetectedSceneObject,
+    ent: DetectedEntity,
     tSec: number
   ): void {
-    const x = this.projX(obj.box.x, vp);
-    const y = this.projY(obj.box.y, vp);
-    const w = obj.box.w * vp.drawW;
-    const h = obj.box.h * vp.drawH;
+    const x = this.projX(ent.box.x, vp);
+    const y = this.projY(ent.box.y, vp);
+    const w = ent.box.w * vp.drawW;
+    const h = ent.box.h * vp.drawH;
     const cx = x + w * 0.5;
     const cy = y + h * 0.5;
     const r = Math.min(w, h) * 0.46;
 
     ctx.save();
-
-    // Subtle corner registration brackets around the object
     const cLen = Math.min(14, Math.min(w, h) * 0.22);
     ctx.strokeStyle = 'rgba(239, 236, 228, 0.55)';
     ctx.lineWidth = 1;
@@ -189,40 +366,45 @@ export class GeometryLayerRenderer {
     ctx.stroke();
 
     let patternTag = '';
-
-    if (obj.pattern === 'golden-grid') {
+    if (ent.pattern === 'golden-grid') {
       patternTag = 'GOLDEN ARMATURE φ';
       this.drawGoldenArmature(ctx, x, y, w, h);
-    } else if (obj.pattern === 'phyllotaxis') {
+    } else if (ent.pattern === 'phyllotaxis') {
       patternTag = 'PHYLLOTAXIS 137.5°';
       this.drawPhyllotaxis(ctx, cx, cy, r, tSec);
-    } else if (obj.pattern === 'vesica') {
+    } else if (ent.pattern === 'vesica') {
       patternTag = 'SEED OF LIFE';
       this.drawSeedOfLife(ctx, cx, cy, r, tSec);
-    } else if (obj.pattern === 'honeycomb') {
+    } else if (ent.pattern === 'honeycomb') {
       patternTag = 'HEX LATTICE';
-      this.drawHoneycomb(ctx, x, y, w, h);
+      this.drawHoneycomb(ctx, x, y, w, h, 'rgba(92, 155, 138, 0.55)');
     } else {
       patternTag = 'PLATONIC OCTAHEDRON';
       this.drawPlatonicWireframe(ctx, cx, cy, r, tSec);
     }
 
-    // Crisp archival micro-pill label
-    const tagText = `${obj.label.toUpperCase()} · ${patternTag}`;
+    const accent = ent.category === 'animal' ? CELADON : ent.category === 'human' ? IVORY : OCHRE;
+    this.drawMicroTag(ctx, x, Math.max(24, y - 6), `${ent.displayName} · ${patternTag}`, accent);
+    ctx.restore();
+  }
+
+  private drawMicroTag(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    text: string,
+    borderColor: string
+  ): void {
+    ctx.save();
     ctx.font = '500 9.5px "IBM Plex Mono", monospace';
-    const textW = ctx.measureText(tagText).width;
-    const pillX = x;
-    const pillY = Math.max(24, y - 19);
-
-    ctx.fillStyle = 'rgba(12, 13, 14, 0.78)';
-    ctx.fillRect(pillX, pillY, textW + 12, 16);
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.55)';
+    const textW = ctx.measureText(text).width;
+    ctx.fillStyle = 'rgba(12, 13, 14, 0.82)';
+    ctx.fillRect(x, y - 13, textW + 12, 16);
+    ctx.strokeStyle = borderColor;
     ctx.lineWidth = 0.75;
-    ctx.strokeRect(pillX, pillY, textW + 12, 16);
-
+    ctx.strokeRect(x, y - 13, textW + 12, 16);
     ctx.fillStyle = IVORY;
-    ctx.fillText(tagText, pillX + 6, pillY + 11);
-
+    ctx.fillText(text, x + 6, y - 2);
     ctx.restore();
   }
 
@@ -233,7 +415,7 @@ export class GeometryLayerRenderer {
     w: number,
     h: number
   ): void {
-    const phiInv = 1 / PHI; // 0.618
+    const phiInv = 1 / PHI;
     const gx1 = x + w * (1 - phiInv);
     const gx2 = x + w * phiInv;
     const gy1 = y + h * (1 - phiInv);
@@ -242,8 +424,6 @@ export class GeometryLayerRenderer {
     ctx.save();
     ctx.strokeStyle = 'rgba(200, 162, 90, 0.68)';
     ctx.lineWidth = 0.9;
-
-    // Harmonic diagonals & golden grid lines
     ctx.beginPath();
     ctx.moveTo(x, y); ctx.lineTo(x + w, y + h);
     ctx.moveTo(x + w, y); ctx.lineTo(x, y + h);
@@ -253,7 +433,6 @@ export class GeometryLayerRenderer {
     ctx.moveTo(x, gy2); ctx.lineTo(x + w, gy2);
     ctx.stroke();
 
-    // Inner golden core diamond
     ctx.strokeStyle = IVORY;
     ctx.lineWidth = 1.05;
     ctx.beginPath();
@@ -276,14 +455,12 @@ export class GeometryLayerRenderer {
     const count = 44;
     const c = radius / Math.sqrt(count);
     ctx.save();
-    // Outer containing harmonic circle
     ctx.strokeStyle = 'rgba(92, 155, 138, 0.45)';
     ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Golden-angle Vogel spiral seeds
     for (let n = 1; n <= count; n++) {
       const r = c * Math.sqrt(n);
       const theta = n * GOLDEN_ANGLE_RAD + tSec * 0.18;
@@ -309,8 +486,6 @@ export class GeometryLayerRenderer {
     ctx.save();
     ctx.strokeStyle = 'rgba(239, 236, 228, 0.58)';
     ctx.lineWidth = 0.9;
-
-    // Outer circle + center circle
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
@@ -319,7 +494,6 @@ export class GeometryLayerRenderer {
     ctx.arc(cx, cy, subR, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 6-fold petals
     ctx.strokeStyle = 'rgba(200, 162, 90, 0.65)';
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI) / 3 + tSec * 0.12;
@@ -335,9 +509,10 @@ export class GeometryLayerRenderer {
     x: number,
     y: number,
     w: number,
-    h: number
+    h: number,
+    strokeStyle: string
   ): void {
-    const hexR = Math.max(12, Math.min(24, Math.min(w, h) * 0.14));
+    const hexR = Math.max(12, Math.min(24, Math.min(w, h) * 0.12));
     const dx = hexR * 1.5;
     const dy = hexR * Math.sqrt(3);
 
@@ -346,7 +521,7 @@ export class GeometryLayerRenderer {
     ctx.rect(x + 2, y + 2, Math.max(1, w - 4), Math.max(1, h - 4));
     ctx.clip();
 
-    ctx.strokeStyle = 'rgba(92, 155, 138, 0.55)';
+    ctx.strokeStyle = strokeStyle;
     ctx.lineWidth = 0.85;
     ctx.beginPath();
     let col = 0;
@@ -374,14 +549,8 @@ export class GeometryLayerRenderer {
     radius: number,
     tSec: number
   ): void {
-    // 3D Octahedron vertices rotated smoothly in SO(3)
     const verts: [number, number, number][] = [
-      [1, 0, 0],
-      [-1, 0, 0],
-      [0, 1, 0],
-      [0, -1, 0],
-      [0, 0, 1],
-      [0, 0, -1],
+      [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
     ];
     const edges: [number, number][] = [
       [0, 2], [0, 3], [0, 4], [0, 5],
@@ -426,11 +595,6 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  /**
-   * Connects all active geometric entities (face, hands, detected room objects)
-   * using Prim's Minimum Spanning Tree so everything forms one unified,
-   * non-overlapping harmonic web with zero messy crossing lines.
-   */
   private drawHarmonicConstellation(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
@@ -443,7 +607,7 @@ export class GeometryLayerRenderer {
       nodes.push({
         x: this.projX(b.x + b.w * 0.5, vp),
         y: this.projY(b.y + b.h * 0.5, vp),
-        kind: 'face',
+        kind: 'human',
       });
     }
 
@@ -455,17 +619,17 @@ export class GeometryLayerRenderer {
       });
     }
 
-    for (const obj of frame.objects) {
+    for (const ent of frame.entities) {
+      if (ent.category === 'human' && ent.index === 1 && frame.face.detected) continue;
       nodes.push({
-        x: this.projX(obj.box.x + obj.box.w * 0.5, vp),
-        y: this.projY(obj.box.y + obj.box.h * 0.5, vp),
-        kind: 'object',
+        x: this.projX(ent.box.x + ent.box.w * 0.5, vp),
+        y: this.projY(ent.box.y + ent.box.h * 0.5, vp),
+        kind: ent.category,
       });
     }
 
     if (nodes.length < 2) return;
 
-    // Prim's Minimum Spanning Tree (N - 1 cleanest edges)
     const visited = new Array<boolean>(nodes.length).fill(false);
     visited[0] = true;
     const mstEdges: [ConstellationNode, ConstellationNode, number][] = [];
@@ -496,7 +660,6 @@ export class GeometryLayerRenderer {
 
     ctx.save();
     for (const [a, b, distPx] of mstEdges) {
-      // Subtle dashed ochre geodesic chord
       ctx.strokeStyle = 'rgba(200, 162, 90, 0.52)';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 5]);
@@ -506,7 +669,6 @@ export class GeometryLayerRenderer {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Tiny midpoint diamond + golden ratio tick
       const mx = (a.x + b.x) * 0.5;
       const my = (a.y + b.y) * 0.5;
       ctx.fillStyle = OCHRE;
@@ -518,7 +680,6 @@ export class GeometryLayerRenderer {
       ctx.closePath();
       ctx.fill();
 
-      // Subtle normalized harmonic distance annotation
       if (distPx > 70) {
         const ratio = (distPx / Math.min(vp.drawW, vp.drawH)).toFixed(2);
         ctx.font = '500 9px "IBM Plex Mono", monospace';
@@ -527,9 +688,8 @@ export class GeometryLayerRenderer {
       }
     }
 
-    // Concentric anchor rings on constellation hubs
     for (const n of nodes) {
-      ctx.strokeStyle = n.kind === 'object' ? OCHRE : IVORY;
+      ctx.strokeStyle = n.kind === 'object' ? OCHRE : n.kind === 'animal' ? CELADON : IVORY;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(n.x, n.y, 4.5, 0, Math.PI * 2);
@@ -626,9 +786,7 @@ export class GeometryLayerRenderer {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = OCHRE;
-    ctx.font = '500 10px "IBM Plex Mono", monospace';
-    ctx.fillText('φ = 1.61803…', rx + 4, ry - 6);
+    this.drawMicroTag(ctx, rx, Math.max(24, ry - 6), 'HUMAN 1 · GOLDEN SPIRAL φ', OCHRE);
     ctx.restore();
   }
 

@@ -1,6 +1,13 @@
-import type { ArmPoseMetrics, FaceMetrics, HandMetrics, Vec2, Vec3 } from '../types';
+import type {
+  ArmPoseMetrics,
+  FaceMetrics,
+  HandMetrics,
+  MouthMetrics,
+  Vec2,
+  Vec3,
+} from '../types';
 
-export const PHI = (1 + Math.sqrt(5)) / 2; // 1.6180339887...
+export const PHI = (1 + Math.sqrt(5)) / 2;
 
 const LEFT_EYE = [33, 160, 158, 133, 153, 144] as const;
 const RIGHT_EYE = [362, 385, 387, 263, 373, 380] as const;
@@ -89,6 +96,20 @@ interface PrevHandState {
   time: number;
 }
 
+const EMPTY_MOUTH: MouthMetrics = {
+  mar: 0,
+  jawOpen: 0,
+  tongueOut: 0,
+  isMouthOpen: false,
+  isTongueOut: false,
+  tongueCount: 0,
+  mouthCenter: { x: 0.5, y: 0.6 },
+  upperLip: { x: 0.5, y: 0.59 },
+  lowerLip: { x: 0.5, y: 0.61 },
+  leftCorner: { x: 0.47, y: 0.6 },
+  rightCorner: { x: 0.53, y: 0.6 },
+};
+
 export class MetricsEngine {
   private blinkCount = 0;
   private wasBlinking = false;
@@ -97,6 +118,9 @@ export class MetricsEngine {
   private lastInterBlinkSec: number | null = null;
   private smoothedEar = 0.28;
 
+  private tongueCount = 0;
+  private wasTongueOut = false;
+
   private prevHands = new Map<string, PrevHandState>();
 
   public resetBlinks(): void {
@@ -104,11 +128,13 @@ export class MetricsEngine {
     this.blinkTimestamps = [];
     this.lastBlinkTime = null;
     this.lastInterBlinkSec = null;
+    this.tongueCount = 0;
   }
 
   public updateFace(
     landmarks: Vec3[] | undefined,
     matrixData: Float32Array | number[] | undefined,
+    blendshapes: Record<string, number>,
     nowMs: number,
     aspect: number,
     onBlink?: (leftEye: Vec2, rightEye: Vec2) => void
@@ -131,6 +157,7 @@ export class MetricsEngine {
         leftEyeCenter: { x: 0.45, y: 0.45 },
         rightEyeCenter: { x: 0.55, y: 0.45 },
         faceBounds: null,
+        mouth: { ...EMPTY_MOUTH, tongueCount: this.tongueCount },
         landmarks: [],
       };
     }
@@ -140,7 +167,6 @@ export class MetricsEngine {
     const rawEar = (earLeft + earRight) * 0.5;
     this.smoothedEar = this.smoothedEar * 0.4 + rawEar * 0.6;
 
-    // True aspect-corrected EAR thresholds (open ~0.27-0.34, closed <0.19)
     const closeThresh = 0.19;
     const openThresh = 0.22;
     const isBlinking = this.wasBlinking
@@ -167,6 +193,43 @@ export class MetricsEngine {
     }
     this.wasBlinking = isBlinking;
 
+    // Mouth & Tongue Kinematics (aspect-corrected MAR + ARKit blendshapes)
+    const upperLip = landmarks[13];
+    const lowerLip = landmarks[14];
+    const leftCorner = landmarks[78];
+    const rightCorner = landmarks[308];
+    const mouthHeight = dist2DAspect(upperLip, lowerLip, aspect);
+    const mouthWidth = Math.max(1e-5, dist2DAspect(leftCorner, rightCorner, aspect));
+    const mar = mouthHeight / mouthWidth;
+
+    const jawOpen = blendshapes['jawOpen'] ?? Math.min(1, mar * 1.4);
+    // Combine neural tongueOut blendshape with wide-open MAR heuristic for crisp response
+    const rawTongue = blendshapes['tongueOut'] ?? 0;
+    const isTongueOut = rawTongue > 0.26 || (jawOpen > 0.38 && rawTongue > 0.14);
+    const isMouthOpen = mar > 0.18 || jawOpen > 0.22 || isTongueOut;
+
+    if (isTongueOut && !this.wasTongueOut) {
+      this.tongueCount += 1;
+    }
+    this.wasTongueOut = isTongueOut;
+
+    const mouth: MouthMetrics = {
+      mar,
+      jawOpen,
+      tongueOut: rawTongue,
+      isMouthOpen,
+      isTongueOut,
+      tongueCount: this.tongueCount,
+      mouthCenter: {
+        x: (upperLip.x + lowerLip.x) * 0.5,
+        y: (upperLip.y + lowerLip.y) * 0.5,
+      },
+      upperLip: { x: upperLip.x, y: upperLip.y },
+      lowerLip: { x: lowerLip.x, y: lowerLip.y },
+      leftCorner: { x: leftCorner.x, y: leftCorner.y },
+      rightCorner: { x: rightCorner.x, y: rightCorner.y },
+    };
+
     let minX = 1;
     let maxX = 0;
     let minY = 1;
@@ -178,7 +241,6 @@ export class MetricsEngine {
       if (p.y > maxY) maxY = p.y;
     }
 
-    // True aspect-corrected facial height (forehead->chin) / bizygomatic width
     const forehead = landmarks[10];
     const chin = landmarks[152];
     const leftCheek = landmarks[234];
@@ -206,6 +268,7 @@ export class MetricsEngine {
       leftEyeCenter,
       rightEyeCenter,
       faceBounds: { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
+      mouth,
       landmarks,
     };
   }
