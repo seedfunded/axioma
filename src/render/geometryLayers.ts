@@ -74,10 +74,6 @@ export class GeometryLayerRenderer {
       this.drawBiometricFaceWeb(ctx, vp, frame);
     }
 
-    if ((options.faceWeb || options.bodyPatterns) && frame.pose.detected) {
-      this.drawNeckCollarSpiderWeb(ctx, vp, frame);
-    }
-
     if (options.goldenSpiral && frame.face.detected && frame.face.faceBounds) {
       this.drawGoldenSpiralOverlay(ctx, vp, frame.face.faceBounds);
     }
@@ -183,157 +179,14 @@ export class GeometryLayerRenderer {
   }
 
   /**
-   * Authentic Natural Orb-Weaver Spider Web draped across the neck, collarbone,
-   * and upper chest: 24 fine radial silk spokes + 14 tightly spaced inward-sagging
-   * catenary capture spirals anchored to the sternal notch. Completely distinct
-   * from the Equations tab wireframe mesh.
-   */
-  private drawNeckCollarSpiderWeb(
-    ctx: CanvasRenderingContext2D,
-    vp: VideoViewport,
-    frame: TelemetryFrame
-  ): void {
-    const poseLm = frame.pose.landmarks;
-    if (poseLm.length < 25) return;
-
-    const okPose = (i: number): Vec2 | null => {
-      const p = poseLm[i];
-      if (!p || p.x < -0.25 || p.x > 1.25 || p.y < -0.25 || p.y > 1.35) return null;
-      return { x: this.projX(p.x, vp), y: this.projY(p.y, vp) };
-    };
-
-    const sL = okPose(11);
-    const sR = okPose(12);
-    if (!sL || !sR) return;
-
-    const shoulderW = Math.max(64, Math.hypot(sR.x - sL.x, sR.y - sL.y));
-    const shMid: Vec2 = { x: (sL.x + sR.x) * 0.5, y: (sL.y + sR.y) * 0.5 };
-    const shAngle = Math.atan2(sR.y - sL.y, sR.x - sL.x);
-
-    const downX = -Math.sin(shAngle);
-    const downY = Math.cos(shAngle);
-
-    // Find chin height so the upper silk arc reaches gracefully up the neck to the jawline
-    let neckUpDist = shoulderW * 0.25;
-    if (frame.face.detected && frame.face.landmarks[152]) {
-      const chinX = this.projX(frame.face.landmarks[152].x, vp);
-      const chinY = this.projY(frame.face.landmarks[152].y, vp);
-      const d = Math.hypot(chinX - shMid.x, chinY - shMid.y);
-      neckUpDist = Math.max(shoulderW * 0.16, Math.min(shoulderW * 0.36, d));
-    }
-
-    // Hub sits cleanly at the sternal notch / base of the neck
-    const hubX = shMid.x + downX * shoulderW * 0.05;
-    const hubY = shMid.y + downY * shoulderW * 0.05;
-
-    // Anatomical envelope radii: wide across collarbones, tailored up the neck & above chest sculpture
-    const rx = shoulderW * 0.42;
-    const ryUp = neckUpDist * 0.94;
-    const ryDown = shoulderW * 0.24;
-
-    const spokes = 24;
-    const rings = 14; // Closely spaced silk rings for a rich, refined natural orb-web look
-
-    const spokeRadius = (angle: number): number => {
-      const cosA = Math.cos(angle);
-      const sinA = Math.sin(angle);
-      // Smoothly blend vertical radius (up toward chin vs down toward upper chest)
-      const ry = sinA < 0 ? ryUp : ryDown;
-      // Slight organic pinch at neck sides (upper quadrants) so web hugs neck & flares over collarbones
-      const neckPinch = sinA < -0.25 ? 0.62 + 0.38 * (1 - Math.abs(sinA)) : 1.0;
-      const effRx = rx * neckPinch;
-      return (effRx * ry) / Math.hypot(ry * cosA, effRx * sinA);
-    };
-
-    ctx.save();
-    ctx.translate(hubX, hubY);
-    ctx.rotate(shAngle);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    // 1. Radial structural anchor spokes
-    ctx.beginPath();
-    for (let s = 0; s < spokes; s++) {
-      const a = (s / spokes) * Math.PI * 2;
-      const rMax = spokeRadius(a);
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(a) * rMax, Math.sin(a) * rMax);
-    }
-    ctx.strokeStyle = OBSIDIAN_HALO;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.56)';
-    ctx.lineWidth = 0.72;
-    ctx.stroke();
-
-    // 2. Closely spaced logarithmic/catenary capture spiral threads (inward-bowing scalloped silk!)
-    for (let k = 1; k <= rings; k++) {
-      // Gentle nonlinear spacing: tighter near the hub, smoothly opening outward
-      const t = Math.pow(k / rings, 1.08);
-      const isAccentRing = k % 4 === 0 || k === rings;
-
-      ctx.beginPath();
-      for (let s = 0; s < spokes; s++) {
-        const a0 = (s / spokes) * Math.PI * 2;
-        const a1 = ((s + 1) / spokes) * Math.PI * 2;
-        const aMid = (a0 + a1) * 0.5;
-
-        const r0 = spokeRadius(a0) * t;
-        const r1 = spokeRadius(a1) * t;
-        // Authentic inward-sagging catenary scallop between adjacent spokes
-        const sagFactor = 0.89 - 0.03 * t;
-        const rMid = spokeRadius(aMid) * t * sagFactor;
-
-        const x0 = Math.cos(a0) * r0;
-        const y0 = Math.sin(a0) * r0;
-        const cx = Math.cos(aMid) * rMid;
-        const cy = Math.sin(aMid) * rMid;
-        const x1 = Math.cos(a1) * r1;
-        const y1 = Math.sin(a1) * r1;
-
-        if (s === 0) ctx.moveTo(x0, y0);
-        ctx.quadraticCurveTo(cx, cy, x1, y1);
-      }
-      ctx.closePath();
-
-      if (isAccentRing) {
-        ctx.strokeStyle = OBSIDIAN_HALO;
-        ctx.lineWidth = 1.75;
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(200, 162, 90, 0.72)';
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-      } else {
-        const alpha = (0.34 + 0.28 * (1 - t * 0.45)).toFixed(2);
-        ctx.strokeStyle = `rgba(239, 236, 228, ${alpha})`;
-        ctx.lineWidth = 0.62;
-        ctx.stroke();
-      }
-    }
-
-    // 3. Delicate dewdrop anchor beads at outer perimeter tips + central hub jewel
-    ctx.fillStyle = 'rgba(239, 236, 228, 0.82)';
-    for (let s = 0; s < spokes; s += 2) {
-      const a = (s / spokes) * Math.PI * 2;
-      const rMax = spokeRadius(a);
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * rMax, Math.sin(a) * rMax, 1.35, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.fillStyle = OCHRE;
-    ctx.beginPath();
-    ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  /**
    * Full-body & full-arm pose-locked mathematical sculpture ensemble:
-   * - Every sculpture is anchored to its anatomical bone segment's midpoint, length,
-   *   and orientation angle so it scales generously, stays aligned in any pose,
-   *   and never overlaps or leaves arms bare.
+   * - Neck (exact chin <-> shoulder midpoint): Stretched 3D Parametric Möbius Strip
+   *   wrapping cleanly around the neck in any head/body posture.
+   * - Chest (full upper/mid torso): Generous 3D Small Stellated Dodecahedron {5/2, 5}
+   *   covering the entire chest below the neck collar.
+   * - Upper Arms: Bone-aligned Continuous Square Spirals.
+   * - Elbows: Pose-aligned 3D Trefoil Torus Knots (2, 3).
+   * - Forearms: Elongated 3D Möbius Ribbons bridging to Palm Mandalas.
    */
   private drawBodySacredGeometry(
     ctx: CanvasRenderingContext2D,
@@ -380,12 +233,34 @@ export class GeometryLayerRenderer {
       y: a.y + (b.y - a.y) * t,
     });
 
-    // 0. Delicate structural alignment chords threading all zones into one unified piece
+    // Exact neck top anchor (chin from FaceMesh, or pose mouth midpoint fallback)
+    let neckTop: Vec2;
+    if (frame.face.detected && frame.face.landmarks[152]) {
+      neckTop = {
+        x: this.projX(frame.face.landmarks[152].x, vp),
+        y: this.projY(frame.face.landmarks[152].y, vp),
+      };
+    } else {
+      neckTop = {
+        x: shMid.x - downX * shoulderW * 0.26,
+        y: shMid.y - downY * shoulderW * 0.26,
+      };
+    }
+
+    const neckVecX = shMid.x - neckTop.x;
+    const neckVecY = shMid.y - neckTop.y;
+    const neckLen = Math.max(shoulderW * 0.16, Math.hypot(neckVecX, neckVecY));
+    const neckCenter = lerpPt(neckTop, shMid, 0.52);
+    // Perpendicular to neck axis so the Möbius strip wraps cleanly around the neck in any tilt
+    const neckWrapAngle = Math.atan2(neckVecY, neckVecX) - Math.PI * 0.5;
+
+    // 0. Delicate structural alignment chords threading neck, torso, and arms
     ctx.save();
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.28)';
-    ctx.lineWidth = 0.75;
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.24)';
+    ctx.lineWidth = 0.72;
     ctx.setLineDash([4, 5]);
     ctx.beginPath();
+    ctx.moveTo(neckTop.x, neckTop.y); ctx.lineTo(shMid.x, shMid.y);
     ctx.moveTo(sL.x, sL.y); ctx.lineTo(sR.x, sR.y);
     ctx.moveTo(shMid.x, shMid.y); ctx.lineTo(hipMid.x, hipMid.y);
     if (eL) { ctx.moveTo(sL.x, sL.y); ctx.lineTo(eL.x, eL.y); }
@@ -396,30 +271,29 @@ export class GeometryLayerRenderer {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 1. Center Chest (36% down torso) — Generous 3D Small Stellated Dodecahedron {5/2, 5}
-    const chestCenter = lerpPt(shMid, hipMid, 0.36);
+    // 1. NECK — Pose-Locked 3D Parametric Möbius Strip wrapping cleanly around the neck
+    drawAlignedMobiusStrip(
+      ctx,
+      neckCenter.x,
+      neckCenter.y,
+      Math.max(shoulderW * 0.22, neckLen * 0.72),
+      Math.max(12, Math.min(shoulderW * 0.10, neckLen * 0.34)),
+      neckWrapAngle,
+      tSec,
+      0.38
+    );
+
+    // 2. FULL CHEST — Generous 3D Small Stellated Dodecahedron {5/2, 5}
+    const chestCenter = lerpPt(shMid, hipMid, 0.34);
     const yawRad = frame.face.detected ? ((frame.face.yawDeg * Math.PI) / 180) * 0.4 : 0;
     drawStellatedDodecahedron(
       ctx,
       chestCenter.x,
       chestCenter.y,
-      Math.min(shoulderW * 0.46, torsoLen * 0.34),
+      Math.min(shoulderW * 0.50, torsoLen * 0.39),
       tSec,
       yawRad,
       shAngle
-    );
-
-    // 2. Lower Torso / Waist Belt (78% down torso) — Horizontal Pose-Locked 3D Möbius Strip
-    const waistCenter = lerpPt(shMid, hipMid, 0.78);
-    drawAlignedMobiusStrip(
-      ctx,
-      waistCenter.x,
-      waistCenter.y,
-      shoulderW * 0.46,
-      shoulderW * 0.095,
-      shAngle,
-      tSec,
-      0.34
     );
 
     // 3. Upper Arms (Shoulder -> Elbow) — Two Bone-Aligned Continuous Square Spirals per arm
