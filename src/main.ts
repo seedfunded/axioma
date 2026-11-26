@@ -26,6 +26,8 @@ const state: AppState = {
     sketchMode: 'off',
     sketchPlaying: false,
     sketchStrokeCount: 0,
+    sketchColor: '#EFECE4',
+    eraserActive: false,
     blinkPulsesEnabled: true,
     epicycleHarmonics: 48,
     isDrawingStroke: false,
@@ -152,22 +154,40 @@ function renderSubbar(subbar: HTMLElement): void {
   } else {
     const p = state.playground;
     const isSketch = p.sketchMode !== 'off';
+    const inkColors = [
+      { hex: '#EFECE4', name: 'Archival Ivory' },
+      { hex: '#C8A25A', name: 'Drafting Ochre' },
+      { hex: '#D94E2A', name: 'Vermilion Carmine' },
+      { hex: '#5C9B8A', name: 'Mineral Celadon' },
+      { hex: '#5B8FD9', name: 'Blueprint Cobalt' },
+      { hex: '#D47A92', name: 'Botanical Rose' },
+    ];
     subbar.innerHTML = `
       <button class="chip-toggle chip-toggle--accent ${!isSketch && p.mode === 'lissajous' ? 'is-on' : ''}" data-mode="lissajous">Lissajous</button>
       <button class="chip-toggle chip-toggle--accent ${!isSketch && p.mode === 'rose' ? 'is-on' : ''}" data-mode="rose">Rhodonea Rose</button>
-      <button class="chip-toggle chip-toggle--accent ${!isSketch && p.mode === 'epicycles' ? 'is-on' : ''}" data-mode="epicycles">Preset Epicycles</button>
       <button class="chip-toggle chip-toggle--accent ${p.sketchMode === 'single' ? 'is-on' : ''}" data-sketch="single">Single Stroke</button>
       <button class="chip-toggle chip-toggle--accent ${p.sketchMode === 'multi' ? 'is-on' : ''}" data-sketch="multi">Multi Stroke</button>
       ${
+        isSketch
+          ? `<div class="ink-palette" role="group" aria-label="Pencil ink colors">
+               <span class="ink-palette__label">Ink</span>
+               ${inkColors
+                 .map(
+                   (c) =>
+                     `<button class="ink-swatch ${p.sketchColor === c.hex && !p.eraserActive ? 'is-selected' : ''}" data-color="${c.hex}" title="${c.name}" style="background:${c.hex}"></button>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
+      ${
         p.sketchMode === 'multi'
-          ? `<button class="chip-toggle ${p.sketchPlaying ? 'is-on' : ''}" data-action="toggle-fourier">${p.sketchPlaying ? 'Stop Fourier' : 'Start Fourier'}</button>
+          ? `<button class="chip-toggle chip-toggle--danger ${p.eraserActive ? 'is-on' : ''}" data-action="toggle-eraser">Eraser</button>
+             <button class="chip-toggle ${p.sketchPlaying ? 'is-on' : ''}" data-action="toggle-fourier">${p.sketchPlaying ? 'Stop Fourier' : 'Start Fourier'}</button>
              <button class="chip-toggle" data-action="clear-epicycles">Clear</button>`
           : isSketch
             ? `<button class="chip-toggle" data-action="clear-epicycles">Clear</button>`
-            : p.mode === 'epicycles'
-              ? `<button class="chip-toggle" data-action="preset-trefoil">Trefoil</button>
-                 <button class="chip-toggle" data-action="preset-lemniscate">Infinity ∞</button>`
-              : ''
+            : ''
       }
       <button class="chip-toggle ${p.blinkPulsesEnabled ? 'is-on' : ''}" data-action="toggle-pulses">Blink Pulses</button>
     `;
@@ -214,11 +234,20 @@ function bootstrap(): void {
       return;
     }
 
+    const color = target.dataset.color;
+    if (color) {
+      state.playground.sketchColor = color;
+      state.playground.eraserActive = false;
+      renderSubbar(ui.subbar);
+      return;
+    }
+
     const sketch = target.dataset.sketch as Exclude<SketchMode, 'off'> | undefined;
     if (sketch) {
       const next: SketchMode = state.playground.sketchMode === sketch ? 'off' : sketch;
       state.playground.sketchMode = next;
       state.playground.sketchPlaying = false;
+      state.playground.eraserActive = false;
       state.playground.isDrawingStroke = false;
       if (next === 'off') {
         renderer.playground.clearEpicycles();
@@ -231,6 +260,7 @@ function bootstrap(): void {
     if (mode) {
       state.playground.sketchMode = 'off';
       state.playground.sketchPlaying = false;
+      state.playground.eraserActive = false;
       state.playground.mode = mode;
       renderSubbar(ui.subbar);
       return;
@@ -245,16 +275,17 @@ function bootstrap(): void {
     } else if (action === 'toggle-pulses') {
       state.playground.blinkPulsesEnabled = !state.playground.blinkPulsesEnabled;
       renderSubbar(ui.subbar);
+    } else if (action === 'toggle-eraser') {
+      state.playground.eraserActive = !state.playground.eraserActive;
+      if (state.playground.eraserActive) state.playground.sketchPlaying = false;
+      renderSubbar(ui.subbar);
     } else if (action === 'toggle-fourier') {
       renderer.playground.toggleFourierPlayback(state.playground);
       renderSubbar(ui.subbar);
-    } else if (action === 'preset-trefoil') {
-      renderer.playground.loadPreset('trefoil');
-    } else if (action === 'preset-lemniscate') {
-      renderer.playground.loadPreset('lemniscate');
     } else if (action === 'clear-epicycles') {
       renderer.playground.clearEpicycles();
       state.playground.sketchPlaying = false;
+      state.playground.eraserActive = false;
       renderSubbar(ui.subbar);
     }
   });
@@ -271,6 +302,7 @@ function bootstrap(): void {
   let lastFrameMs = performance.now();
   let smoothFps = 60;
   let lastSketchPlaying = false;
+  let lastEraserActive = false;
 
   let latestFrame: TelemetryFrame = {
     timestamp: lastFrameMs,
@@ -368,8 +400,13 @@ function bootstrap(): void {
     }
 
     renderer.render(ui.canvas, ui.video, latestFrame, state);
-    if (state.activeTab === 'playground' && state.playground.sketchPlaying !== lastSketchPlaying) {
+    if (
+      state.activeTab === 'playground' &&
+      (state.playground.sketchPlaying !== lastSketchPlaying ||
+        state.playground.eraserActive !== lastEraserActive)
+    ) {
       lastSketchPlaying = state.playground.sketchPlaying;
+      lastEraserActive = state.playground.eraserActive;
       renderSubbar(ui.subbar);
     }
     inspector.update(

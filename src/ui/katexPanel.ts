@@ -309,8 +309,8 @@ export class KatexInspector {
       );
       instruction =
         p.sketchMode === 'multi'
-          ? 'Point 1 index finger (or pinch) to write each stroke from any camera angle; open your hand (2+ fingers) to lift the pen. Hold your finger 1 second on ▶ START FOURIER to run, or 1 second on ■ STOP FOURIER to stop.'
-          : 'Point 1 index finger (or pinch) to write in mid-air from any camera angle. Open your hand (2+ fingers) to automatically launch Fourier epicycles — it stops cleanly once finished.';
+          ? 'Point 1 index finger (or pinch) to write each stroke in your chosen ink color; open your hand (2+ fingers) to lift the pen. Hold 0.5s on the living START / STOP or ERASER medallions on the camera, or 0.8s on CLEAR.'
+          : 'Point 1 index finger (or pinch) to write in mid-air in your chosen ink color. Open your hand (2+ fingers) to automatically launch Fourier epicycles — it stops cleanly once finished.';
     } else if (p.mode === 'rose') {
       primaryTitle = 'Rhodonea Polar Curve';
       primaryTex = renderTex(
@@ -318,13 +318,6 @@ export class KatexInspector {
       );
       instruction =
         'Pinch distance sets numerator n; hand height sets denominator d. Blink to shift symmetry.';
-    } else if (p.mode === 'epicycles') {
-      primaryTitle = 'Complex Discrete Fourier Epicycles';
-      primaryTex = renderTex(
-        `X_k = \\frac{1}{N}\\sum_{n=0}^{N-1} z_n\\,e^{-i\\frac{2\\pi}{N}kn},\\quad K=${p.epicycleHarmonics}`
-      );
-      instruction =
-        'Preset complex Fourier epicycles. Toggle Single Stroke or Multi Stroke above to draw your own shapes in mid-air.';
     }
 
     container.innerHTML = `
