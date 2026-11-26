@@ -48,13 +48,13 @@ export class PlaygroundLayerRenderer {
   private activeSolvedIdx = 0;
   private solvedStep = 0;
 
-  // Live on-camera spatial button dwell state (Multi-Stroke mode: 3.0s hold for Start/Stop)
+  // Live on-camera spatial button dwell state (Multi-Stroke mode: 1.0s hold for Start/Stop)
   private hoveredButtonId: AirButtonRect['id'] | null = null;
   private hoverStartMs = 0;
   private lastTriggerMs = 0;
-  private readonly fourierDwellMs = 3000; // Exact 3-second hold for Start/Stop Fourier
-  private readonly clearDwellMs = 1500;
-  private readonly cooldownMs = 1200;
+  private readonly fourierDwellMs = 1000; // Exact 1-second hold for Start/Stop Fourier
+  private readonly clearDwellMs = 1200;
+  private readonly cooldownMs = 1100;
 
   private blinkPulses: BlinkPulse[] = [];
 
@@ -265,12 +265,11 @@ export class PlaygroundLayerRenderer {
       this.hoveredButtonId = null;
     }
 
-    // 2. Butter-Smooth Air-Drawing State Machine
-    state.isDrawingStroke = pen.isPinching && !suppressPinch;
+    // 2. Butter-Smooth Angle-Invariant Air-Writing State Machine
+    state.isDrawingStroke = pen.isDrawing && !suppressPinch;
 
     if (pen.strokeJustStarted && !suppressPinch) {
       if (!isMulti) {
-        // Single-Stroke: starting a new pinch clears any previous drawing/playback automatically
         this.drawnStrokes = [];
         this.solvedStrokes = [];
         this.singleCompletedTrace = [];
@@ -279,7 +278,7 @@ export class PlaygroundLayerRenderer {
       this.activeStroke = [];
     }
 
-    if (pen.isPinching && pen.cursor && !suppressPinch) {
+    if (pen.isDrawing && pen.cursor && !suppressPinch) {
       this.airSketch.appendStrokePoint(this.activeStroke, pen.cursor);
     }
 
@@ -289,7 +288,6 @@ export class PlaygroundLayerRenderer {
         this.activeStroke = [];
         state.sketchStrokeCount = this.drawnStrokes.length;
 
-        // Single-Stroke: auto-start Fourier immediately upon releasing the stroke!
         if (!isMulti) {
           this.solveDrawnStrokes(state);
         }
@@ -307,17 +305,16 @@ export class PlaygroundLayerRenderer {
       this.drawRecordedStrokes(ctx, vp);
     }
 
-    // 4. Render Live On-Camera Spatial Buttons (Multi-Stroke ONLY)
+    // 4. Render Live On-Camera Spatial Buttons (Multi-Stroke ONLY, 1.0s hold)
     if (isMulti) {
       this.drawSpatialButtons(ctx, buttons, state, dwellProgress, dwellRemainingSec);
     }
 
-    // 5. Render Precision Pinch-Gauge Fingertip Cursor
+    // 5. Render Precision Fingertip Air-Pen Cursor
     if (fingerPt) {
       this.drawFingertipCursor(
         ctx,
         fingerPt,
-        pen.pinchRatio,
         state.isDrawingStroke,
         overAnyButton,
         dwellProgress
@@ -330,18 +327,18 @@ export class PlaygroundLayerRenderer {
     let statusText: string;
     if (!isMulti) {
       statusText = state.isDrawingStroke
-        ? '● DRAWING SINGLE STROKE — RELEASE PINCH TO AUTO-RUN FOURIER'
+        ? '● AIR-WRITING — OPEN HAND (2+ FINGERS) TO AUTO-RUN FOURIER'
         : state.sketchPlaying
           ? 'FOURIER RECONSTRUCTION RUNNING — AUTO-STOPS ON COMPLETION'
           : this.singleCompletedTrace.length > 1
-            ? 'FOURIER COMPLETE — PINCH ANYWHERE TO DRAW A NEW SHAPE'
-            : 'SINGLE-STROKE READY — PINCH THUMB & INDEX TO DRAW IN AIR';
+            ? 'FOURIER COMPLETE — POINT INDEX FINGER TO DRAW A NEW SHAPE'
+            : 'SINGLE-STROKE READY — POINT 1 FINGER (OR PINCH) TO WRITE IN AIR';
     } else {
       statusText = state.sketchPlaying
-        ? `MULTI-STROKE FOURIER (${this.solvedStrokes.length} STROKES) — HOLD FINGER 3s ON STOP`
+        ? `MULTI-STROKE FOURIER (${this.solvedStrokes.length} STROKES) — HOLD FINGER 1s ON STOP`
         : state.isDrawingStroke
-          ? `● DRAWING STROKE ${this.drawnStrokes.length + 1} — RELEASE TO SAVE STROKE`
-          : `MULTI-STROKE (${this.drawnStrokes.length} SAVED) — PINCH TO DRAW · HOLD 3s ON START FOURIER`;
+          ? `● WRITING STROKE ${this.drawnStrokes.length + 1} — OPEN HAND TO LIFT PEN`
+          : `MULTI-STROKE (${this.drawnStrokes.length} SAVED) — POINT 1 FINGER TO WRITE · HOLD 1s ON START`;
     }
 
     const tw = ctx.measureText(statusText).width;
@@ -576,15 +573,12 @@ export class PlaygroundLayerRenderer {
   private drawFingertipCursor(
     ctx: CanvasRenderingContext2D,
     pt: Vec2,
-    pinchRatio: number,
     isDrawing: boolean,
     isHoveringBtn: boolean,
     dwellProgress: number
   ): void {
     ctx.save();
-    // Dynamic pinch-gap ring: tightens smoothly as thumb approaches index finger
-    const pinchCloseness = Math.max(0, Math.min(1, 1 - (pinchRatio - 0.35) / 0.65));
-    const r = isDrawing ? 6.5 : isHoveringBtn ? 15 : 15 - pinchCloseness * 7.5;
+    const r = isDrawing ? 6.5 : isHoveringBtn ? 15 : 11.5;
 
     ctx.strokeStyle = HALO;
     ctx.lineWidth = 2.8;
@@ -592,14 +586,8 @@ export class PlaygroundLayerRenderer {
     ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = isDrawing
-      ? CARMINE
-      : isHoveringBtn
-        ? OCHRE
-        : pinchCloseness > 0.65
-          ? OCHRE
-          : IVORY;
-    ctx.lineWidth = 1.35;
+    ctx.strokeStyle = isDrawing ? CARMINE : isHoveringBtn ? OCHRE : IVORY;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     if (isHoveringBtn && dwellProgress > 0) {
@@ -618,7 +606,7 @@ export class PlaygroundLayerRenderer {
 
     ctx.fillStyle = isDrawing ? CARMINE : IVORY;
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, isDrawing ? 3.2 : 2.2, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, isDrawing ? 3.4 : 2.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
