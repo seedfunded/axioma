@@ -6,15 +6,16 @@ import {
   type EpicycleTerm,
 } from '../math/fourier';
 import { sampleLissajous, sampleRose } from '../math/parametric';
+import { AirSketchEngine } from '../vision/airSketchEngine';
 
 const IVORY = '#EFECE4';
 const CARMINE = '#D94E2A';
 const CELADON = '#5C9B8A';
 const OCHRE = '#C8A25A';
-const HALO = 'rgba(12, 13, 14, 0.72)';
+const HALO = 'rgba(12, 13, 14, 0.76)';
 
 interface SolvedStroke {
-  center: Vec2; // screen-space normalized to viewport (0..1, 0..1)
+  center: Vec2;
   terms: EpicycleTerm[];
   trace: Vec2[];
 }
@@ -26,30 +27,34 @@ interface AirButtonRect {
   w: number;
   h: number;
   label: string;
+  dwellMs: number;
 }
 
 export class PlaygroundLayerRenderer {
+  private readonly airSketch = new AirSketchEngine();
+
   // Default preset epicycles (used when sketchMode === 'off' && mode === 'epicycles')
   private presetEpicycles: EpicycleTerm[] = [];
   private presetTime = 0;
   private presetTrace: Vec2[] = [];
 
-  // Multi-stroke & single-stroke Fourier Sketch state (normalized 0..1 in video space)
+  // Air-sketch stroke buffers (normalized 0..1 in video space)
   private drawnStrokes: Vec2[][] = [];
   private activeStroke: Vec2[] = [];
-  private wasPinching = false;
 
-  // Solved multi-stroke Fourier epicycles
+  // Solved Fourier epicycles
   private solvedStrokes: SolvedStroke[] = [];
+  private singleCompletedTrace: Vec2[] = [];
   private activeSolvedIdx = 0;
   private solvedStep = 0;
 
-  // Live on-camera air-touch button dwell state
+  // Live on-camera spatial button dwell state (Multi-Stroke mode: 3.0s hold for Start/Stop)
   private hoveredButtonId: AirButtonRect['id'] | null = null;
   private hoverStartMs = 0;
   private lastTriggerMs = 0;
-  private readonly dwellMs = 550; // 0.55s finger hover activates spatial button
-  private readonly cooldownMs = 950;
+  private readonly fourierDwellMs = 3000; // Exact 3-second hold for Start/Stop Fourier
+  private readonly clearDwellMs = 1500;
+  private readonly cooldownMs = 1200;
 
   private blinkPulses: BlinkPulse[] = [];
 
@@ -71,8 +76,11 @@ export class PlaygroundLayerRenderer {
     this.drawnStrokes = [];
     this.activeStroke = [];
     this.solvedStrokes = [];
+    this.singleCompletedTrace = [];
     this.activeSolvedIdx = 0;
     this.solvedStep = 0;
+    this.hoveredButtonId = null;
+    this.airSketch.reset();
   }
 
   public toggleFourierPlayback(state: PlaygroundState): void {
@@ -84,16 +92,18 @@ export class PlaygroundLayerRenderer {
   }
 
   private solveDrawnStrokes(state: PlaygroundState): void {
-    const valid = this.drawnStrokes.filter((s) => s.length >= 6);
+    const valid = this.drawnStrokes.filter((s) => s.length >= 5);
     if (valid.length === 0) {
       state.sketchPlaying = false;
       return;
     }
 
     this.solvedStrokes = [];
+    this.singleCompletedTrace = [];
     for (const raw of valid) {
-      const sampleCount = Math.max(48, Math.min(96, Math.round(raw.length * 1.4)));
-      const res = resampleWithCenter(raw, sampleCount);
+      const smoothed = this.airSketch.smoothStrokeForFourier(raw, 2);
+      const sampleCount = Math.max(64, Math.min(128, Math.round(smoothed.length * 1.1)));
+      const res = resampleWithCenter(smoothed, sampleCount);
       if (!res) continue;
       const terms = computeComplexDFT(res.centered);
       this.solvedStrokes.push({
@@ -131,13 +141,11 @@ export class PlaygroundLayerRenderer {
 
     state.sketchStrokeCount = this.drawnStrokes.length;
 
-    // If Single-Stroke or Multi-Stroke Sketch mode is active, run the live air-sketch + on-camera buttons!
     if (state.sketchMode !== 'off') {
       this.renderFourierSketchMode(ctx, w, h, vp, frame, state);
       return;
     }
 
-    // Otherwise run the clean default Playground modes
     if (state.mode === 'lissajous') {
       this.drawLissajous(ctx, w, h, vp, frame, state);
     } else if (state.mode === 'rose') {
@@ -148,8 +156,9 @@ export class PlaygroundLayerRenderer {
   }
 
   /**
-   * Interactive Single-Stroke & Multi-Stroke Air-Draw Fourier Sketch with
-   * live on-camera spatial touch buttons (START/STOP FOURIER + CLEAR).
+   * Powered by AirSketchEngine:
+   * - Single Stroke: zero on-camera buttons; auto-starts Fourier on pinch release and auto-stops after 1 full pass.
+   * - Multi Stroke: live on-camera START/STOP FOURIER (3.0s finger hold) + CLEAR STROKES (1.5s hold).
    */
   private renderFourierSketchMode(
     ctx: CanvasRenderingContext2D,
@@ -160,61 +169,86 @@ export class PlaygroundLayerRenderer {
     state: PlaygroundState
   ): void {
     const nowMs = frame.timestamp;
+    const isMulti = state.sketchMode === 'multi';
     const primaryHand = frame.hands[0];
 
-    // Define live on-camera spatial buttons (top-right inside camera viewport)
-    const btnW = 164;
-    const btnH = 44;
-    const btnX = w - btnW - 26;
-    const buttons: AirButtonRect[] = [
-      {
-        id: 'toggle-fourier',
-        x: btnX,
-        y: 54,
-        w: btnW,
-        h: btnH,
-        label: state.sketchPlaying ? '■ STOP FOURIER' : '▶ START FOURIER',
-      },
-      {
-        id: 'clear-sketch',
-        x: btnX,
-        y: 54 + btnH + 12,
-        w: btnW,
-        h: btnH - 4,
-        label: '✕ CLEAR STROKES',
-      },
-    ];
+    // Spatial on-camera buttons ONLY in Multi-Stroke mode (redundant in Single-Stroke)
+    const buttons: AirButtonRect[] = [];
+    if (isMulti) {
+      const btnW = 182;
+      const btnH = 48;
+      const btnX = w - btnW - 26;
+      buttons.push(
+        {
+          id: 'toggle-fourier',
+          x: btnX,
+          y: 54,
+          w: btnW,
+          h: btnH,
+          label: state.sketchPlaying ? '■ STOP FOURIER' : '▶ START FOURIER',
+          dwellMs: this.fourierDwellMs,
+        },
+        {
+          id: 'clear-sketch',
+          x: btnX,
+          y: 54 + btnH + 12,
+          w: btnW,
+          h: btnH - 6,
+          label: '✕ CLEAR STROKES',
+          dwellMs: this.clearDwellMs,
+        }
+      );
+    }
 
-    const fingerPt = primaryHand
+    // Preliminary button hit-test using raw index tip so hovering a button cleanly suppresses pinching
+    const rawIndexScreen = primaryHand
       ? {
           x: vp.dx + primaryHand.indexTip.x * vp.drawW,
           y: vp.dy + primaryHand.indexTip.y * vp.drawH,
         }
       : null;
 
-    // 1. Check live fingertip interaction with on-camera spatial buttons
-    let overAnyButton = false;
-    let dwellProgress = 0;
-
-    if (fingerPt) {
-      const hitBtn = buttons.find(
+    let hitBtn: AirButtonRect | undefined;
+    if (isMulti && rawIndexScreen) {
+      hitBtn = buttons.find(
         (b) =>
-          fingerPt.x >= b.x &&
-          fingerPt.x <= b.x + b.w &&
-          fingerPt.y >= b.y &&
-          fingerPt.y <= b.y + b.h
+          rawIndexScreen.x >= b.x &&
+          rawIndexScreen.x <= b.x + b.w &&
+          rawIndexScreen.y >= b.y &&
+          rawIndexScreen.y <= b.y + b.h
       );
+    }
 
-      if (hitBtn) {
-        overAnyButton = true;
+    const overAnyButton = !!hitBtn;
+    const suppressPinch = overAnyButton || (isMulti && state.sketchPlaying);
+
+    // Run dedicated AirSketchEngine (palm-normalized pinch + One-Euro filter + hysteresis + dropout grace)
+    const pen = this.airSketch.update(primaryHand, nowMs, frame.videoAspect, suppressPinch);
+    const fingerPt = pen.cursor
+      ? {
+          x: vp.dx + pen.cursor.x * vp.drawW,
+          y: vp.dy + pen.cursor.y * vp.drawH,
+        }
+      : null;
+
+    // 1. Multi-Stroke 3-Second Spatial Button Dwell Logic
+    let dwellProgress = 0;
+    let dwellRemainingSec = 0;
+
+    if (isMulti && hitBtn) {
+      const canTrigger =
+        hitBtn.id !== 'toggle-fourier' || state.sketchPlaying || this.drawnStrokes.length > 0;
+
+      if (canTrigger) {
         if (this.hoveredButtonId !== hitBtn.id) {
           this.hoveredButtonId = hitBtn.id;
           this.hoverStartMs = nowMs;
         }
         const elapsed = nowMs - this.hoverStartMs;
-        dwellProgress = Math.min(1, elapsed / this.dwellMs);
+        dwellProgress = Math.min(1, elapsed / hitBtn.dwellMs);
+        dwellRemainingSec = Math.max(0, (hitBtn.dwellMs - elapsed) / 1000);
 
-        if (elapsed >= this.dwellMs && nowMs - this.lastTriggerMs > this.cooldownMs) {
+        if (elapsed >= hitBtn.dwellMs && nowMs - this.lastTriggerMs > this.cooldownMs) {
           this.lastTriggerMs = nowMs;
           this.hoverStartMs = nowMs;
           if (hitBtn.id === 'toggle-fourier') {
@@ -231,122 +265,149 @@ export class PlaygroundLayerRenderer {
       this.hoveredButtonId = null;
     }
 
-    // 2. Air-drawing logic (only when not hovering over an on-camera spatial button and not playing Fourier)
-    const isPinching = !overAnyButton && !!primaryHand && primaryHand.pinchDistance < 0.085;
-    state.isDrawingStroke = isPinching && !state.sketchPlaying;
+    // 2. Butter-Smooth Air-Drawing State Machine
+    state.isDrawingStroke = pen.isPinching && !suppressPinch;
 
-    if (!state.sketchPlaying) {
-      if (isPinching && primaryHand) {
-        if (!this.wasPinching) {
-          // Starting a fresh stroke
-          if (state.sketchMode === 'single') {
-            this.drawnStrokes = [];
-          }
-          this.activeStroke = [];
-        }
-        const pt = { x: primaryHand.indexTip.x, y: primaryHand.indexTip.y };
-        const last = this.activeStroke[this.activeStroke.length - 1];
-        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) > 0.007) {
-          this.activeStroke.push(pt);
-        }
-      } else if (this.wasPinching && this.activeStroke.length >= 6) {
+    if (pen.strokeJustStarted && !suppressPinch) {
+      if (!isMulti) {
+        // Single-Stroke: starting a new pinch clears any previous drawing/playback automatically
+        this.drawnStrokes = [];
+        this.solvedStrokes = [];
+        this.singleCompletedTrace = [];
+        state.sketchPlaying = false;
+      }
+      this.activeStroke = [];
+    }
+
+    if (pen.isPinching && pen.cursor && !suppressPinch) {
+      this.airSketch.appendStrokePoint(this.activeStroke, pen.cursor);
+    }
+
+    if (pen.strokeJustEnded) {
+      if (this.activeStroke.length >= 5) {
         this.drawnStrokes.push(this.activeStroke);
         this.activeStroke = [];
         state.sketchStrokeCount = this.drawnStrokes.length;
+
+        // Single-Stroke: auto-start Fourier immediately upon releasing the stroke!
+        if (!isMulti) {
+          this.solveDrawnStrokes(state);
+        }
+      } else {
+        this.activeStroke = [];
       }
     }
-    this.wasPinching = isPinching;
 
-    // 3. Render either the recorded strokes (drawing phase) OR the live Multi-Stroke Fourier Epicycles!
+    // 3. Render Canvas Content
     if (state.sketchPlaying && this.solvedStrokes.length > 0) {
       this.drawSolvedMultiStrokeFourier(ctx, vp, state);
+    } else if (!isMulti && this.singleCompletedTrace.length > 1) {
+      this.drawCompletedSingleTrace(ctx);
     } else {
-      this.drawRecordedStrokes(ctx, vp, state);
+      this.drawRecordedStrokes(ctx, vp);
     }
 
-    // 4. Render Live On-Camera Spatial Buttons (right on top of camera viewport!)
-    this.drawSpatialButtons(ctx, buttons, state, dwellProgress);
+    // 4. Render Live On-Camera Spatial Buttons (Multi-Stroke ONLY)
+    if (isMulti) {
+      this.drawSpatialButtons(ctx, buttons, state, dwellProgress, dwellRemainingSec);
+    }
 
-    // 5. Render Live Fingertip Precision Reticle Cursor
+    // 5. Render Precision Pinch-Gauge Fingertip Cursor
     if (fingerPt) {
-      this.drawFingertipCursor(ctx, fingerPt, isPinching && !state.sketchPlaying, overAnyButton, dwellProgress);
+      this.drawFingertipCursor(
+        ctx,
+        fingerPt,
+        pen.pinchRatio,
+        state.isDrawingStroke,
+        overAnyButton,
+        dwellProgress
+      );
     }
 
-    // 6. Clean status strip at bottom-left
+    // 6. Clean Status Bar at Bottom-Left
     ctx.save();
     ctx.font = '500 10.5px "IBM Plex Mono", monospace';
-    const modeLabel = state.sketchMode === 'multi' ? 'MULTI-STROKE' : 'SINGLE-STROKE';
-    const statusText = state.sketchPlaying
-      ? `FOURIER ACTIVE · ${this.solvedStrokes.length} STROKE${this.solvedStrokes.length > 1 ? 'S' : ''} · HOLD FINGER ON STOP TO EDIT`
-      : isPinching
-        ? `● DRAWING ${modeLabel} — RELEASE PINCH TO END STROKE`
-        : `${modeLabel} READY (${this.drawnStrokes.length} SAVED) — PINCH TO DRAW · HOVER FINGER ON START FOURIER`;
+    let statusText: string;
+    if (!isMulti) {
+      statusText = state.isDrawingStroke
+        ? '● DRAWING SINGLE STROKE — RELEASE PINCH TO AUTO-RUN FOURIER'
+        : state.sketchPlaying
+          ? 'FOURIER RECONSTRUCTION RUNNING — AUTO-STOPS ON COMPLETION'
+          : this.singleCompletedTrace.length > 1
+            ? 'FOURIER COMPLETE — PINCH ANYWHERE TO DRAW A NEW SHAPE'
+            : 'SINGLE-STROKE READY — PINCH THUMB & INDEX TO DRAW IN AIR';
+    } else {
+      statusText = state.sketchPlaying
+        ? `MULTI-STROKE FOURIER (${this.solvedStrokes.length} STROKES) — HOLD FINGER 3s ON STOP`
+        : state.isDrawingStroke
+          ? `● DRAWING STROKE ${this.drawnStrokes.length + 1} — RELEASE TO SAVE STROKE`
+          : `MULTI-STROKE (${this.drawnStrokes.length} SAVED) — PINCH TO DRAW · HOLD 3s ON START FOURIER`;
+    }
 
     const tw = ctx.measureText(statusText).width;
-    ctx.fillStyle = 'rgba(12, 13, 14, 0.78)';
+    ctx.fillStyle = 'rgba(12, 13, 14, 0.80)';
     ctx.fillRect(20, h - 38, tw + 18, 22);
-    ctx.strokeStyle = isPinching ? CARMINE : 'rgba(200, 162, 90, 0.5)';
+    ctx.strokeStyle = state.isDrawingStroke ? CARMINE : 'rgba(200, 162, 90, 0.5)';
     ctx.lineWidth = 0.8;
     ctx.strokeRect(20, h - 38, tw + 18, 22);
-    ctx.fillStyle = isPinching ? CARMINE : OCHRE;
+    ctx.fillStyle = state.isDrawingStroke ? CARMINE : OCHRE;
     ctx.fillText(statusText, 29, h - 23);
     ctx.restore();
   }
 
-  private drawRecordedStrokes(
-    ctx: CanvasRenderingContext2D,
-    vp: VideoViewport,
-    _state: PlaygroundState
-  ): void {
+  private drawRecordedStrokes(ctx: CanvasRenderingContext2D, vp: VideoViewport): void {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Saved strokes
     for (let s = 0; s < this.drawnStrokes.length; s++) {
-      const stroke = this.drawnStrokes[s];
-      if (stroke.length < 2) continue;
-
-      ctx.beginPath();
-      for (let i = 0; i < stroke.length; i++) {
-        const px = vp.dx + stroke[i].x * vp.drawW;
-        const py = vp.dy + stroke[i].y * vp.drawH;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = HALO;
-      ctx.lineWidth = 4.2;
-      ctx.stroke();
-
-      ctx.strokeStyle = s % 2 === 0 ? IVORY : OCHRE;
-      ctx.lineWidth = 2.0;
-      ctx.stroke();
+      this.airSketch.drawSmoothStroke(
+        ctx,
+        this.drawnStrokes[s],
+        vp,
+        s % 2 === 0 ? IVORY : OCHRE,
+        2.2,
+        HALO
+      );
     }
 
-    // Active stroke currently being pinched/drawn
     if (this.activeStroke.length > 1) {
-      ctx.beginPath();
-      for (let i = 0; i < this.activeStroke.length; i++) {
-        const px = vp.dx + this.activeStroke[i].x * vp.drawW;
-        const py = vp.dy + this.activeStroke[i].y * vp.drawH;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = HALO;
-      ctx.lineWidth = 4.6;
-      ctx.stroke();
-
-      ctx.strokeStyle = CARMINE;
-      ctx.lineWidth = 2.3;
-      ctx.stroke();
+      this.airSketch.drawSmoothStroke(ctx, this.activeStroke, vp, CARMINE, 2.6, HALO);
     }
     ctx.restore();
   }
 
-  /**
-   * Sequentially reconstructs every recorded stroke at its exact original position
-   * using independent complex DFT epicycle chains (zero jump-ringing between strokes!).
-   */
+  private drawCompletedSingleTrace(ctx: CanvasRenderingContext2D): void {
+    const pts = this.singleCompletedTrace;
+    if (pts.length < 2) return;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const buildPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const midX = (pts[i].x + pts[i + 1].x) * 0.5;
+        const midY = (pts[i].y + pts[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+      }
+      ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+    };
+
+    buildPath();
+    ctx.strokeStyle = HALO;
+    ctx.lineWidth = 4.6;
+    ctx.stroke();
+
+    buildPath();
+    ctx.strokeStyle = IVORY;
+    ctx.lineWidth = 2.3;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawSolvedMultiStrokeFourier(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
@@ -356,40 +417,46 @@ export class PlaygroundLayerRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Faint ghost of original strokes as reference
+    // Faint smooth ghost of original strokes
     for (const stroke of this.drawnStrokes) {
-      if (stroke.length < 2) continue;
-      ctx.beginPath();
-      for (let i = 0; i < stroke.length; i++) {
-        const px = vp.dx + stroke[i].x * vp.drawW;
-        const py = vp.dy + stroke[i].y * vp.drawH;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = 'rgba(239, 236, 228, 0.14)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      this.airSketch.drawSmoothStroke(
+        ctx,
+        stroke,
+        vp,
+        'rgba(239, 236, 228, 0.14)',
+        1.0,
+        'rgba(0, 0, 0, 0)'
+      );
     }
 
-    // Draw already-completed traces for previous strokes
+    // Smooth Bezier traces for completed & in-progress strokes
     for (let s = 0; s < this.solvedStrokes.length; s++) {
       const st = this.solvedStrokes[s];
       if (st.trace.length < 2) continue;
-      ctx.beginPath();
-      for (let i = 0; i < st.trace.length; i++) {
-        const p = st.trace[i];
-        if (i === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
-      }
+
+      const buildTrace = () => {
+        ctx.beginPath();
+        ctx.moveTo(st.trace[0].x, st.trace[0].y);
+        for (let i = 1; i < st.trace.length - 1; i++) {
+          const midX = (st.trace[i].x + st.trace[i + 1].x) * 0.5;
+          const midY = (st.trace[i].y + st.trace[i + 1].y) * 0.5;
+          ctx.quadraticCurveTo(st.trace[i].x, st.trace[i].y, midX, midY);
+        }
+        ctx.lineTo(st.trace[st.trace.length - 1].x, st.trace[st.trace.length - 1].y);
+      };
+
+      buildTrace();
       ctx.strokeStyle = HALO;
-      ctx.lineWidth = 3.8;
+      ctx.lineWidth = 4.2;
       ctx.stroke();
+
+      buildTrace();
       ctx.strokeStyle = s % 2 === 0 ? IVORY : CELADON;
-      ctx.lineWidth = 2.0;
+      ctx.lineWidth = 2.2;
       ctx.stroke();
     }
 
-    // Advance & render rotating epicycle chain for the currently active stroke
+    // Active rotating epicycle chain
     const current = this.solvedStrokes[this.activeSolvedIdx];
     if (current && current.terms.length > 0) {
       const N = current.terms.length;
@@ -417,7 +484,7 @@ export class PlaygroundLayerRenderer {
           ctx.ellipse(prevX, prevY, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.strokeStyle = 'rgba(200, 162, 90, 0.62)';
+          ctx.strokeStyle = 'rgba(200, 162, 90, 0.65)';
           ctx.lineWidth = 0.9;
           ctx.beginPath();
           ctx.moveTo(prevX, prevY);
@@ -428,20 +495,26 @@ export class PlaygroundLayerRenderer {
 
       current.trace.push({ x, y });
 
-      // Luminous pen tip
       ctx.fillStyle = CARMINE;
       ctx.beginPath();
-      ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+      ctx.arc(x, y, 4.4, 0, Math.PI * 2);
       ctx.fill();
 
       this.solvedStep += 1;
       if (this.solvedStep >= N) {
-        this.solvedStep = 0;
-        this.activeSolvedIdx += 1;
-        if (this.activeSolvedIdx >= this.solvedStrokes.length) {
-          // Completed full multi-stroke pass -> reset traces and loop cleanly
-          this.activeSolvedIdx = 0;
-          for (const st of this.solvedStrokes) st.trace = [];
+        if (state.sketchMode === 'single') {
+          // Single-Stroke: automatically end after completing the full drawing!
+          this.singleCompletedTrace = current.trace.slice();
+          this.solvedStep = 0;
+          state.sketchPlaying = false;
+        } else {
+          // Multi-Stroke: proceed to next stroke, then loop smoothly until stopped
+          this.solvedStep = 0;
+          this.activeSolvedIdx += 1;
+          if (this.activeSolvedIdx >= this.solvedStrokes.length) {
+            this.activeSolvedIdx = 0;
+            for (const st of this.solvedStrokes) st.trace = [];
+          }
         }
       }
     }
@@ -453,7 +526,8 @@ export class PlaygroundLayerRenderer {
     ctx: CanvasRenderingContext2D,
     buttons: AirButtonRect[],
     state: PlaygroundState,
-    dwellProgress: number
+    dwellProgress: number,
+    dwellRemainingSec: number
   ): void {
     ctx.save();
     for (const btn of buttons) {
@@ -462,37 +536,39 @@ export class PlaygroundLayerRenderer {
       const isActive = isPrimary && state.sketchPlaying;
       const disabled = isPrimary && !state.sketchPlaying && this.drawnStrokes.length === 0;
 
-      // Backing plate
       ctx.fillStyle = isActive
         ? 'rgba(217, 78, 42, 0.28)'
         : isHovered
-          ? 'rgba(200, 162, 90, 0.22)'
-          : 'rgba(12, 13, 14, 0.78)';
+          ? 'rgba(200, 162, 90, 0.20)'
+          : 'rgba(12, 13, 14, 0.80)';
       ctx.fillRect(btn.x, btn.y, btn.w, btn.h);
 
-      // Dwell progress fill bar inside button as user holds finger on it
+      // Smooth 3-second dwell fill bar
       if (isHovered && dwellProgress > 0 && !disabled) {
-        ctx.fillStyle = isActive ? 'rgba(217, 78, 42, 0.55)' : 'rgba(200, 162, 90, 0.45)';
+        ctx.fillStyle = isActive ? 'rgba(217, 78, 42, 0.62)' : 'rgba(200, 162, 90, 0.50)';
         ctx.fillRect(btn.x, btn.y, btn.w * dwellProgress, btn.h);
       }
 
-      // Crisp architectural double-hairline border
       ctx.strokeStyle = disabled
         ? 'rgba(239, 236, 228, 0.18)'
         : isActive
           ? CARMINE
           : isHovered
             ? OCHRE
-            : 'rgba(239, 236, 228, 0.45)';
-      ctx.lineWidth = isHovered || isActive ? 1.4 : 0.9;
+            : 'rgba(239, 236, 228, 0.48)';
+      ctx.lineWidth = isHovered || isActive ? 1.5 : 0.9;
       ctx.strokeRect(btn.x, btn.y, btn.w, btn.h);
 
-      // Label
       ctx.font = '600 10.5px "IBM Plex Mono", monospace';
       ctx.fillStyle = disabled ? 'rgba(239, 236, 228, 0.35)' : IVORY;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(btn.label, btn.x + btn.w * 0.5, btn.y + btn.h * 0.5);
+
+      const displayLabel =
+        isHovered && !disabled && dwellProgress > 0
+          ? `${btn.label} · ${dwellRemainingSec.toFixed(1)}s`
+          : btn.label;
+      ctx.fillText(displayLabel, btn.x + btn.w * 0.5, btn.y + btn.h * 0.5);
     }
     ctx.restore();
   }
@@ -500,32 +576,40 @@ export class PlaygroundLayerRenderer {
   private drawFingertipCursor(
     ctx: CanvasRenderingContext2D,
     pt: Vec2,
+    pinchRatio: number,
     isDrawing: boolean,
     isHoveringBtn: boolean,
     dwellProgress: number
   ): void {
     ctx.save();
-    const r = isDrawing ? 7 : isHoveringBtn ? 14 : 10;
+    // Dynamic pinch-gap ring: tightens smoothly as thumb approaches index finger
+    const pinchCloseness = Math.max(0, Math.min(1, 1 - (pinchRatio - 0.35) / 0.65));
+    const r = isDrawing ? 6.5 : isHoveringBtn ? 15 : 15 - pinchCloseness * 7.5;
 
     ctx.strokeStyle = HALO;
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = isDrawing ? CARMINE : isHoveringBtn ? OCHRE : IVORY;
-    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = isDrawing
+      ? CARMINE
+      : isHoveringBtn
+        ? OCHRE
+        : pinchCloseness > 0.65
+          ? OCHRE
+          : IVORY;
+    ctx.lineWidth = 1.35;
     ctx.stroke();
 
-    // Radial dwell arc around fingertip when hovering a spatial button
     if (isHoveringBtn && dwellProgress > 0) {
       ctx.strokeStyle = CARMINE;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.arc(
         pt.x,
         pt.y,
-        r + 4,
+        r + 5,
         -Math.PI / 2,
         -Math.PI / 2 + dwellProgress * Math.PI * 2
       );
@@ -534,7 +618,7 @@ export class PlaygroundLayerRenderer {
 
     ctx.fillStyle = isDrawing ? CARMINE : IVORY;
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, isDrawing ? 3.2 : 2.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
