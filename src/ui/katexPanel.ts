@@ -255,7 +255,6 @@ export class KatexInspector {
           <span class="plate-status">${mstEdges} CHORDS</span>
         </header>
         <div class="tex-block">${mstTex}</div>
-        <p class="plate-caption">Connects HUMAN 1, hands, and all OBJECT / ANIMAL entities with the minimal non-crossing spanning tree.</p>
       </section>
 
       <section class="plate-card">

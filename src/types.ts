@@ -141,7 +141,6 @@ export interface GeometryLayerOptions {
   objectPatterns: boolean;
   constellation: boolean;
   goldenSpiral: boolean;
-  vectorField: boolean;
   handTrails: boolean;
 }
 
