@@ -309,8 +309,8 @@ export class KatexInspector {
       );
       instruction =
         p.sketchMode === 'multi'
-          ? 'Pinch thumb & index to draw each stroke (letters, words, or shapes). Hold your index finger on the live ▶ START FOURIER button on the camera for 3 seconds to start, or ■ STOP FOURIER for 3 seconds to stop.'
-          : 'Pinch thumb & index to draw a continuous shape in mid-air. Release to automatically launch Fourier epicycles — it stops cleanly once the drawing finishes.';
+          ? 'Point 1 index finger (or pinch) to write each stroke from any camera angle; open your hand (2+ fingers) to lift the pen. Hold your finger 1 second on ▶ START FOURIER to run, or 1 second on ■ STOP FOURIER to stop.'
+          : 'Point 1 index finger (or pinch) to write in mid-air from any camera angle. Open your hand (2+ fingers) to automatically launch Fourier epicycles — it stops cleanly once finished.';
     } else if (p.mode === 'rose') {
       primaryTitle = 'Rhodonea Polar Curve';
       primaryTex = renderTex(

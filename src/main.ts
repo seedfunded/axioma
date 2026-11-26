@@ -153,6 +153,9 @@ function renderSubbar(subbar: HTMLElement): void {
     const p = state.playground;
     const isSketch = p.sketchMode !== 'off';
     subbar.innerHTML = `
+      <button class="chip-toggle chip-toggle--accent ${!isSketch && p.mode === 'lissajous' ? 'is-on' : ''}" data-mode="lissajous">Lissajous</button>
+      <button class="chip-toggle chip-toggle--accent ${!isSketch && p.mode === 'rose' ? 'is-on' : ''}" data-mode="rose">Rhodonea Rose</button>
+      <button class="chip-toggle chip-toggle--accent ${!isSketch && p.mode === 'epicycles' ? 'is-on' : ''}" data-mode="epicycles">Preset Epicycles</button>
       <button class="chip-toggle chip-toggle--accent ${p.sketchMode === 'single' ? 'is-on' : ''}" data-sketch="single">Single Stroke</button>
       <button class="chip-toggle chip-toggle--accent ${p.sketchMode === 'multi' ? 'is-on' : ''}" data-sketch="multi">Multi Stroke</button>
       ${
@@ -161,15 +164,10 @@ function renderSubbar(subbar: HTMLElement): void {
              <button class="chip-toggle" data-action="clear-epicycles">Clear</button>`
           : isSketch
             ? `<button class="chip-toggle" data-action="clear-epicycles">Clear</button>`
-          : `<button class="chip-toggle chip-toggle--accent ${p.mode === 'lissajous' ? 'is-on' : ''}" data-mode="lissajous">Lissajous</button>
-             <button class="chip-toggle chip-toggle--accent ${p.mode === 'rose' ? 'is-on' : ''}" data-mode="rose">Rhodonea Rose</button>
-             <button class="chip-toggle chip-toggle--accent ${p.mode === 'epicycles' ? 'is-on' : ''}" data-mode="epicycles">Preset Epicycles</button>
-             ${
-               p.mode === 'epicycles'
-                 ? `<button class="chip-toggle" data-action="preset-trefoil">Trefoil</button>
-                    <button class="chip-toggle" data-action="preset-lemniscate">Infinity ∞</button>`
-                 : ''
-             }`
+            : p.mode === 'epicycles'
+              ? `<button class="chip-toggle" data-action="preset-trefoil">Trefoil</button>
+                 <button class="chip-toggle" data-action="preset-lemniscate">Infinity ∞</button>`
+              : ''
       }
       <button class="chip-toggle ${p.blinkPulsesEnabled ? 'is-on' : ''}" data-action="toggle-pulses">Blink Pulses</button>
     `;

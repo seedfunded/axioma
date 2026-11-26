@@ -1,8 +1,9 @@
-import type { HandMetrics, Vec2, VideoViewport } from '../types';
+import type { HandMetrics, Vec2, Vec3, VideoViewport } from '../types';
 
 /**
- * Dedicated 1D One-Euro Adaptive Filter tuned for air-calligraphy.
- * Eliminates micro-jitter at low speeds while preserving near-zero lag during fast sweeps.
+ * 1D One-Euro Adaptive Filter tuned specifically for 30–60 FPS air-writing.
+ * Only steps on fresh camera frames so 30 FPS webcams inside 60 Hz loops
+ * never produce velocity sawtooth jitter.
  */
 class OneEuro1D {
   private xPrev: number | null = null;
@@ -28,7 +29,7 @@ class OneEuro1D {
       return x;
     }
 
-    const dt = Math.max(1 / 240, Math.min(0.12, nowSec - this.tPrev));
+    const dt = Math.max(1 / 120, Math.min(0.15, nowSec - this.tPrev));
     this.tPrev = nowSec;
 
     const dx = (x - this.xPrev) / dt;
@@ -50,90 +51,117 @@ class OneEuro1D {
   }
 }
 
+function dist3D(a: Vec3, b: Vec3, aspect: number): number {
+  const dx = (a.x - b.x) * aspect;
+  const dy = a.y - b.y;
+  const dz = (a.z - b.z) * aspect * 0.75;
+  return Math.hypot(dx, dy, dz);
+}
+
+function jointAngleDeg(a: Vec3, b: Vec3, c: Vec3, aspect: number): number {
+  const ux = (a.x - b.x) * aspect;
+  const uy = a.y - b.y;
+  const uz = (a.z - b.z) * aspect * 0.75;
+  const vx = (c.x - b.x) * aspect;
+  const vy = c.y - b.y;
+  const vz = (c.z - b.z) * aspect * 0.75;
+  const magU = Math.hypot(ux, uy, uz);
+  const magV = Math.hypot(vx, vy, vz);
+  if (magU < 1e-6 || magV < 1e-6) return 180;
+  const cos = Math.max(-1, Math.min(1, (ux * vx + uy * vy + uz * vz) / (magU * magV)));
+  return (Math.acos(cos) * 180) / Math.PI;
+}
+
+export type PenGestureKind = 'none' | 'hover' | 'point' | 'pinch';
+
 export interface AirPenFrame {
-  /** Whether a hand is currently tracked or inside the brief dropout grace window. */
   hasHand: boolean;
-  /** Filtered normalized video-space cursor position (0..1, 0..1). */
+  /** Butter-smooth 60 FPS interpolated cursor in normalized video space (0..1, 0..1). */
   cursor: Vec2 | null;
-  /** Scale-invariant pinch ratio = dist(thumbTip, indexTip) / palmScale. Lower = tighter pinch. */
-  pinchRatio: number;
-  /** Hysteresis-stabilized pen-down state (true while actively drawing). */
-  isPinching: boolean;
-  /** True on the exact frame a stroke just started. */
+  /** Active gesture mode: 'point' (1 finger up), 'pinch' (thumb+index), or 'hover' (open hand / 2+ fingers). */
+  gesture: PenGestureKind;
+  /** True when pen is actively drawing ink. */
+  isDrawing: boolean;
+  /** True on the exact frame a stroke starts. */
   strokeJustStarted: boolean;
-  /** True on the exact frame a stroke just finished cleanly. */
+  /** True on the exact frame a stroke ends cleanly. */
   strokeJustEnded: boolean;
 }
 
 /**
- * Dedicated High-Precision Air-Sketch Engine:
- * - Scale-invariant palm-normalized pinch detection (works at any distance from camera)
- * - Schmitt-trigger hysteresis + 140ms dropout grace window (zero broken strokes)
- * - Adaptive One-Euro 2D cursor filter (butter-smooth lines, zero lag on fast sweeps)
- * - Chaikin curve smoothing + quadratic Bezier spline renderer
+ * Angle-Invariant Air-Writing Engine (v2):
+ * 1. Works at ANY laptop webcam tilt/angle/distance using 3D joint angles & index-bone scaling:
+ *    - Point 1 finger (index extended, middle & ring curled) => DRAW immediately!
+ *    - Raise 2+ fingers / open palm => HOVER (pen up, move freely or touch buttons).
+ *    - Thumb + Index pinch (normalized by index bone length) => ALSO DRAWS!
+ * 2. Fresh-frame One-Euro deduplication + 60 FPS visual easing eliminates 30fps-in-60Hz stutter.
+ * 3. Hysteresis + 160ms dropout grace window prevents broken strokes during fast hand sweeps.
+ * 4. Quadratic Bezier midpoint splines + 2-pass Chaikin smoothing for silky ink & Fourier curves.
  */
 export class AirSketchEngine {
-  private readonly filterX = new OneEuro1D(1.85, 0.11, 1.0);
-  private readonly filterY = new OneEuro1D(1.85, 0.11, 1.0);
-  private readonly pinchRatioFilter = new OneEuro1D(4.5, 0.05, 1.0);
+  private readonly filterX = new OneEuro1D(2.1, 0.14, 1.0);
+  private readonly filterY = new OneEuro1D(2.1, 0.14, 1.0);
 
-  private isPinching = false;
+  private isDrawing = false;
+  private activeGesture: PenGestureKind = 'none';
   private lastHandSeenMs = 0;
   private releaseCandidateStartMs: number | null = null;
-  private lastCursor: Vec2 | null = null;
 
-  // Hysteresis thresholds relative to palm size (wrist[0] -> middleMCP[9])
-  private readonly enterPinchRatio = 0.45;
-  private readonly exitPinchRatio = 0.62;
-  private readonly releaseGraceMs = 135; // Prevents 1-4 frame jitter from splitting a stroke
-  private readonly handDropoutGraceMs = 150;
+  // Fresh-frame tracking to avoid feeding duplicate 30fps frames into the 60fps One-Euro filter
+  private lastRawX = -1;
+  private lastRawY = -1;
+  private filteredTarget: Vec2 | null = null;
+  private visualCursor: Vec2 | null = null;
+
+  private readonly releaseGraceMs = 150;
+  private readonly handDropoutGraceMs = 170;
 
   public reset(): void {
     this.filterX.reset();
     this.filterY.reset();
-    this.pinchRatioFilter.reset();
-    this.isPinching = false;
+    this.isDrawing = false;
+    this.activeGesture = 'none';
     this.releaseCandidateStartMs = null;
-    this.lastCursor = null;
+    this.lastRawX = -1;
+    this.lastRawY = -1;
+    this.filteredTarget = null;
+    this.visualCursor = null;
   }
 
   public update(
     hand: HandMetrics | undefined,
     nowMs: number,
     aspect: number,
-    suppressPinch: boolean
+    suppressDraw: boolean
   ): AirPenFrame {
     const nowSec = nowMs * 0.001;
-    const prevPinching = this.isPinching;
+    const prevDrawing = this.isDrawing;
 
     if (!hand || !hand.landmarks || hand.landmarks.length < 21) {
-      // Hold state briefly during a 1-4 frame MediaPipe hand dropout
-      if (this.isPinching && nowMs - this.lastHandSeenMs <= this.handDropoutGraceMs) {
+      if (this.isDrawing && nowMs - this.lastHandSeenMs <= this.handDropoutGraceMs) {
         return {
           hasHand: true,
-          cursor: this.lastCursor,
-          pinchRatio: 0.35,
-          isPinching: true,
+          cursor: this.visualCursor,
+          gesture: this.activeGesture,
+          isDrawing: true,
           strokeJustStarted: false,
           strokeJustEnded: false,
         };
       }
 
-      const ended = this.isPinching;
-      this.isPinching = false;
+      const ended = this.isDrawing;
+      this.isDrawing = false;
+      this.activeGesture = 'none';
       this.releaseCandidateStartMs = null;
-      if (nowMs - this.lastHandSeenMs > 400) {
-        this.filterX.reset();
-        this.filterY.reset();
-        this.pinchRatioFilter.reset();
-        this.lastCursor = null;
+      if (nowMs - this.lastHandSeenMs > 450) {
+        this.reset();
       }
 
       return {
         hasHand: false,
         cursor: null,
-        pinchRatio: 1.5,
-        isPinching: false,
+        gesture: 'none',
+        isDrawing: false,
         strokeJustStarted: false,
         strokeJustEnded: ended,
       };
@@ -144,63 +172,114 @@ export class AirSketchEngine {
     const wrist = lm[0];
     const thumbTip = lm[4];
     const indexMCP = lm[5];
+    const indexPIP = lm[6];
+    const indexDIP = lm[7];
     const indexTip = lm[8];
-    const middleMCP = lm[9];
-    const pinkyMCP = lm[17];
 
-    // Aspect-corrected palm reference scale (invariant to camera distance!)
-    const palmHeight = Math.hypot((wrist.x - middleMCP.x) * aspect, wrist.y - middleMCP.y);
-    const palmWidth = Math.hypot((indexMCP.x - pinkyMCP.x) * aspect, indexMCP.y - pinkyMCP.y);
-    const palmScale = Math.max(0.055, palmHeight * 0.72 + palmWidth * 0.48);
+    // 1. Angle-invariant finger extension analysis (works regardless of laptop camera tilt!)
+    const indexAngle = jointAngleDeg(indexMCP, indexPIP, indexTip, aspect);
+    const indexReach =
+      dist3D(wrist, indexTip, aspect) / Math.max(1e-4, dist3D(wrist, indexPIP, aspect));
+    const indexUp = indexAngle > 130 && indexReach > 1.06;
 
-    const pinchDist2D = Math.hypot((thumbTip.x - indexTip.x) * aspect, thumbTip.y - indexTip.y);
-    const rawRatio = pinchDist2D / palmScale;
-    const pinchRatio = this.pinchRatioFilter.filter(rawRatio, nowSec);
+    const middleAngle = jointAngleDeg(lm[9], lm[10], lm[12], aspect);
+    const middleReach =
+      dist3D(wrist, lm[12], aspect) / Math.max(1e-4, dist3D(wrist, lm[10], aspect));
+    const middleUp = middleAngle > 142 && middleReach > 1.15;
 
-    // Schmitt-trigger hysteresis with release grace window
-    if (suppressPinch) {
-      this.isPinching = false;
+    const ringAngle = jointAngleDeg(lm[13], lm[14], lm[16], aspect);
+    const ringReach =
+      dist3D(wrist, lm[16], aspect) / Math.max(1e-4, dist3D(wrist, lm[14], aspect));
+    const ringUp = ringAngle > 142 && ringReach > 1.15;
+
+    // 2. Bone-length-normalized 3D pinch (never collapses when palm is foreshortened)
+    const indexBoneLen = Math.max(
+      0.04,
+      dist3D(indexMCP, indexPIP, aspect) +
+        dist3D(indexPIP, indexDIP, aspect) +
+        dist3D(indexDIP, indexTip, aspect)
+    );
+    const pinchRatio = dist3D(thumbTip, indexTip, aspect) / indexBoneLen;
+
+    // Hysteresis thresholds for pinch
+    const isPinchNow = this.isDrawing ? pinchRatio < 0.58 : pinchRatio < 0.42;
+    // Natural 1-finger air-writing: index extended, middle & ring curled
+    const isPointWriteNow = indexUp && !middleUp && !ringUp;
+
+    const rawWantsDraw = !suppressDraw && (isPointWriteNow || isPinchNow);
+    const detectedGesture: PenGestureKind = isPointWriteNow
+      ? 'point'
+      : isPinchNow
+        ? 'pinch'
+        : 'hover';
+
+    // 3. Stabilized pen-down state machine with release grace window
+    if (suppressDraw) {
+      this.isDrawing = false;
       this.releaseCandidateStartMs = null;
-    } else if (!this.isPinching) {
-      if (pinchRatio < this.enterPinchRatio) {
-        this.isPinching = true;
+      this.activeGesture = 'hover';
+    } else if (!this.isDrawing) {
+      if (rawWantsDraw) {
+        this.isDrawing = true;
+        this.activeGesture = detectedGesture;
         this.releaseCandidateStartMs = null;
+      } else {
+        this.activeGesture = 'hover';
       }
     } else {
-      if (pinchRatio > this.exitPinchRatio) {
+      if (rawWantsDraw) {
+        this.activeGesture = detectedGesture;
+        this.releaseCandidateStartMs = null;
+      } else {
         if (this.releaseCandidateStartMs === null) {
           this.releaseCandidateStartMs = nowMs;
         } else if (nowMs - this.releaseCandidateStartMs >= this.releaseGraceMs) {
-          this.isPinching = false;
+          this.isDrawing = false;
+          this.activeGesture = 'hover';
           this.releaseCandidateStartMs = null;
         }
-      } else {
-        this.releaseCandidateStartMs = null;
       }
     }
 
-    // Stabilized pen point: blend slightly toward thumb tip when pinching to eliminate occlusion wobble
-    const rawX = this.isPinching ? indexTip.x * 0.74 + thumbTip.x * 0.26 : indexTip.x;
-    const rawY = this.isPinching ? indexTip.y * 0.74 + thumbTip.y * 0.26 : indexTip.y;
+    // 4. Pen position: always track pure index fingertip for 1-finger pointing & hovering;
+    // blend slightly toward thumb only when pinching
+    const usePinchBlend = this.isDrawing && this.activeGesture === 'pinch';
+    const rawX = usePinchBlend ? indexTip.x * 0.78 + thumbTip.x * 0.22 : indexTip.x;
+    const rawY = usePinchBlend ? indexTip.y * 0.78 + thumbTip.y * 0.22 : indexTip.y;
 
-    const fx = this.filterX.filter(rawX, nowSec);
-    const fy = this.filterY.filter(rawY, nowSec);
-    const cursor: Vec2 = { x: fx, y: fy };
-    this.lastCursor = cursor;
+    const isFreshCameraFrame =
+      Math.abs(rawX - this.lastRawX) > 1e-6 || Math.abs(rawY - this.lastRawY) > 1e-6;
+
+    if (isFreshCameraFrame || !this.filteredTarget) {
+      this.lastRawX = rawX;
+      this.lastRawY = rawY;
+      this.filteredTarget = {
+        x: this.filterX.filter(rawX, nowSec),
+        y: this.filterY.filter(rawY, nowSec),
+      };
+    }
+
+    // 60 FPS butter-smooth visual interpolation toward the One-Euro target
+    if (!this.visualCursor) {
+      this.visualCursor = { ...this.filteredTarget };
+    } else {
+      const ease = 0.62;
+      this.visualCursor = {
+        x: this.visualCursor.x + (this.filteredTarget.x - this.visualCursor.x) * ease,
+        y: this.visualCursor.y + (this.filteredTarget.y - this.visualCursor.y) * ease,
+      };
+    }
 
     return {
       hasHand: true,
-      cursor,
-      pinchRatio,
-      isPinching: this.isPinching,
-      strokeJustStarted: !prevPinching && this.isPinching,
-      strokeJustEnded: prevPinching && !this.isPinching,
+      cursor: this.visualCursor,
+      gesture: this.activeGesture,
+      isDrawing: this.isDrawing,
+      strokeJustStarted: !prevDrawing && this.isDrawing,
+      strokeJustEnded: prevDrawing && !this.isDrawing,
     };
   }
 
-  /**
-   * Appends a filtered point to an active stroke with micro-deadzone + online 3-point smoothing.
-   */
   public appendStrokePoint(stroke: Vec2[], pt: Vec2): void {
     const n = stroke.length;
     if (n === 0) {
@@ -209,24 +288,20 @@ export class AirSketchEngine {
     }
     const last = stroke[n - 1];
     const dist = Math.hypot(pt.x - last.x, pt.y - last.y);
-    if (dist < 0.0032) return;
+    if (dist < 0.0028) return;
 
     stroke.push({ x: pt.x, y: pt.y });
 
-    // Light online 3-point Laplacian smoothing on the previous vertex for instant buttery curves
+    // Online 3-point Laplacian smoothing for zero micro-jaggedness
     if (stroke.length >= 3) {
       const a = stroke[stroke.length - 3];
       const b = stroke[stroke.length - 2];
       const c = stroke[stroke.length - 1];
-      b.x = b.x * 0.62 + (a.x + c.x) * 0.19;
-      b.y = b.y * 0.62 + (a.y + c.y) * 0.19;
+      b.x = b.x * 0.58 + (a.x + c.x) * 0.21;
+      b.y = b.y * 0.58 + (a.y + c.y) * 0.21;
     }
   }
 
-  /**
-   * Applies Chaikin corner-cutting subdivision so raw strokes become silky smooth
-   * before complex DFT epicycle decomposition.
-   */
   public smoothStrokeForFourier(raw: Vec2[], iterations = 2): Vec2[] {
     if (raw.length < 4) return raw.slice();
     let pts = raw.slice();
@@ -246,10 +321,6 @@ export class AirSketchEngine {
     return pts;
   }
 
-  /**
-   * Renders a normalized stroke as a continuous quadratic Bezier midpoint spline
-   * (zero polygonal corners — smooth like butter).
-   */
   public drawSmoothStroke(
     ctx: CanvasRenderingContext2D,
     stroke: Vec2[],
