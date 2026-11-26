@@ -11,13 +11,9 @@ const IVORY = '#F4F1EA';
 const CARMINE = '#E85D38';
 const CELADON = '#66C4AC';
 const OCHRE = '#DFB86B';
-const HALO = 'rgba(10, 11, 13, 0.88)';
+const HALO = 'rgba(10, 11, 13, 0.86)';
 
-interface RGB {
-  r: number;
-  g: number;
-  b: number;
-}
+const MATH_GLYPHS = ['∑', 'π', 'φ', '∫', 'ω', '∂', '∞', 'Δ', 'θ', 'eⁱᶿ'] as const;
 
 interface ColoredStroke {
   points: Vec2[];
@@ -59,15 +55,16 @@ interface HarmonicRipple {
   color: string;
 }
 
-interface InkMote {
+interface FloatingMathGlyph {
+  glyph: string;
   x: number;
   y: number;
   vx: number;
   vy: number;
   bornAt: number;
   lifeMs: number;
-  color: string;
   size: number;
+  color: string;
 }
 
 interface ChordHandoff {
@@ -97,115 +94,30 @@ function easeInOutSine(t: number): number {
   return -(Math.cos(Math.PI * c) - 1) / 2;
 }
 
-function hexToRgb(hex: string): RGB {
-  const clean = hex.replace('#', '');
-  const full =
-    clean.length === 3
-      ? clean
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      : clean.padEnd(6, '0');
-  const num = parseInt(full, 16);
-  return {
-    r: (num >> 16) & 255,
-    g: (num >> 8) & 255,
-    b: num & 255,
-  };
-}
-
-function rgbToHsl(c: RGB): { h: number; s: number; l: number } {
-  const r = c.r / 255;
-  const g = c.g / 255;
-  const b = c.b / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) * 0.5;
-  if (max === min) return { h: 0, s: 0, l };
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
-  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
-  else if (max === g) h = ((b - r) / d + 2) * 60;
-  else h = ((r - g) / d + 4) * 60;
-  return { h, s, l };
-}
-
-function hslToRgb(h: number, s: number, l: number): RGB {
-  const hue = ((h % 360) + 360) % 360;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const m = l - c * 0.5;
-  let r1 = 0;
-  let g1 = 0;
-  let b1 = 0;
-  if (hue < 60) [r1, g1, b1] = [c, x, 0];
-  else if (hue < 120) [r1, g1, b1] = [x, c, 0];
-  else if (hue < 180) [r1, g1, b1] = [0, c, x];
-  else if (hue < 240) [r1, g1, b1] = [0, x, c];
-  else if (hue < 300) [r1, g1, b1] = [x, 0, c];
-  else [r1, g1, b1] = [c, 0, x];
-  return {
-    r: Math.round((r1 + m) * 255),
-    g: Math.round((g1 + m) * 255),
-    b: Math.round((b1 + m) * 255),
-  };
-}
-
 /**
- * Generates a curated 3-color editorial harmonic triad derived from the user's chosen ink color.
- * Keeps the path genuinely alive with refined mineral/astronomical color harmonies (never generic rainbow).
+ * Draws crisp, box-free mathematical typography with a clean dark outline halo
+ * so numbers and symbols remain effortlessly legible over live camera video.
  */
-function buildHarmonicTriad(baseHex: string): [RGB, RGB, RGB] {
-  const base = hexToRgb(baseHex);
-  const hsl = rgbToHsl(base);
-
-  // Neutral / Archival Ivory ink -> Ivory <-> Burnished Gold <-> Mineral Celadon
-  if (hsl.s < 0.16) {
-    return [
-      base,
-      { r: 226, g: 188, b: 112 }, // Burnished Ochre
-      { r: 108, g: 202, b: 178 }, // Luminous Celadon
-    ];
-  }
-
-  const warm = hslToRgb(
-    hsl.h + 34,
-    Math.min(0.92, Math.max(0.58, hsl.s + 0.1)),
-    Math.min(0.74, Math.max(0.54, hsl.l + 0.08))
-  );
-  const cool = hslToRgb(
-    hsl.h - 46,
-    Math.min(0.88, Math.max(0.55, hsl.s + 0.06)),
-    Math.min(0.72, Math.max(0.52, hsl.l + 0.05))
-  );
-  return [base, warm, cool];
-}
-
-function sampleTriadColor(triad: [RGB, RGB, RGB], frac: number, phaseOffset: number): string {
-  const u = (((frac * 1.45 + phaseOffset) % 1) + 1) % 1;
-  let a: RGB;
-  let b: RGB;
-  let t: number;
-
-  if (u < 0.333) {
-    a = triad[0];
-    b = triad[1];
-    t = u / 0.333;
-  } else if (u < 0.666) {
-    a = triad[1];
-    b = triad[2];
-    t = (u - 0.333) / 0.333;
-  } else {
-    a = triad[2];
-    b = triad[0];
-    t = (u - 0.666) / 0.334;
-  }
-
-  const r = Math.round(a.r + (b.r - a.r) * t);
-  const g = Math.round(a.g + (b.g - a.g) * t);
-  const bl = Math.round(a.b + (b.b - a.b) * t);
-  return `rgb(${r}, ${g}, ${bl})`;
+function drawCrispMathText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fillStyle: string,
+  font: string,
+  align: CanvasTextAlign = 'left'
+): void {
+  ctx.save();
+  ctx.font = font;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(10, 11, 13, 0.88)';
+  ctx.lineWidth = 3.0;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fillStyle;
+  ctx.fillText(text, x, y);
+  ctx.restore();
 }
 
 export class PlaygroundLayerRenderer {
@@ -218,12 +130,14 @@ export class PlaygroundLayerRenderer {
   private singleCompletedTrace: { points: TraceNode[]; color: string } | null = null;
   private activeSolvedIdx = 0;
 
-  // Time-based cinematic Fourier playback state
+  // Time-based Fourier synthesis state
   private strokeBloomStartMs = 0;
   private strokeTraceStartMs = 0;
   private lastSampledProgress = 0;
+  private lastGlyphSpawnMs = 0;
+  private glyphIdx = 0;
   private ripples: HarmonicRipple[] = [];
-  private inkMotes: InkMote[] = [];
+  private mathGlyphs: FloatingMathGlyph[] = [];
   private chordHandoff: ChordHandoff | null = null;
   private singleOutro: EpicycleOutro | null = null;
 
@@ -255,7 +169,7 @@ export class PlaygroundLayerRenderer {
     this.lastSampledProgress = 0;
     this.hoveredId = null;
     this.ripples = [];
-    this.inkMotes = [];
+    this.mathGlyphs = [];
     this.chordHandoff = null;
     this.singleOutro = null;
     this.airSketch.reset();
@@ -282,7 +196,7 @@ export class PlaygroundLayerRenderer {
     this.singleCompletedTrace = null;
     this.singleOutro = null;
     this.chordHandoff = null;
-    this.inkMotes = [];
+    this.mathGlyphs = [];
 
     for (const raw of valid) {
       const smoothed = this.airSketch.smoothStrokeForFourier(raw.points, 2);
@@ -514,8 +428,8 @@ export class PlaygroundLayerRenderer {
                 vp.dx + first.center.x * vp.drawW,
                 vp.dy + first.center.y * vp.drawH,
                 nowMs,
-                560,
-                64,
+                520,
+                58,
                 OCHRE
               );
             }
@@ -538,7 +452,7 @@ export class PlaygroundLayerRenderer {
     }
 
     this.drawHarmonicRipples(ctx, nowMs);
-    this.drawInkMotes(ctx, nowMs);
+    this.drawFloatingMathGlyphs(ctx, nowMs);
 
     if (isMulti) {
       this.drawLivingMedallions(ctx, medallions, state, nowMs, dwellProgress);
@@ -608,22 +522,33 @@ export class PlaygroundLayerRenderer {
     this.ripples.push({ x, y, bornAt: nowMs, durationMs, maxRadius, color });
   }
 
-  private spawnInkMote(x: number, y: number, dx: number, dy: number, nowMs: number, color: string): void {
-    if (this.inkMotes.length > 42) return;
+  private spawnMathGlyph(
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+    nowMs: number,
+    color: string
+  ): void {
+    if (this.mathGlyphs.length >= 14 || nowMs - this.lastGlyphSpawnMs < 135) return;
+    this.lastGlyphSpawnMs = nowMs;
     const mag = Math.max(0.5, Math.hypot(dx, dy));
     const nx = -dy / mag;
     const ny = dx / mag;
-    const side = Math.random() > 0.5 ? 1 : -1;
-    const drift = (0.45 + Math.random() * 0.65) * side;
-    this.inkMotes.push({
-      x,
-      y,
-      vx: nx * drift - (dx / mag) * 0.35,
-      vy: ny * drift - (dy / mag) * 0.35,
+    const side = this.glyphIdx % 2 === 0 ? 1 : -1;
+    const glyph = MATH_GLYPHS[this.glyphIdx % MATH_GLYPHS.length];
+    this.glyphIdx += 1;
+
+    this.mathGlyphs.push({
+      glyph,
+      x: x + nx * side * 12,
+      y: y + ny * side * 12,
+      vx: nx * side * 0.28 - (dx / mag) * 0.14,
+      vy: ny * side * 0.28 - (dy / mag) * 0.14 - 0.12,
       bornAt: nowMs,
-      lifeMs: 320 + Math.random() * 180,
+      lifeMs: 820,
+      size: 12 + (this.glyphIdx % 3),
       color,
-      size: 1.6 + Math.random() * 1.3,
     });
   }
 
@@ -636,26 +561,25 @@ export class PlaygroundLayerRenderer {
       const p = (nowMs - r.bornAt) / r.durationMs;
       const ease = easeOutCubic(p);
       const radius = 8 + ease * r.maxRadius;
-      const alpha = (1 - p) * 0.94;
+      const alpha = (1 - p) * 0.9;
 
-      // Obsidian contrast halo so ripple reads cleanly on bright camera areas
-      ctx.globalAlpha = alpha * 0.65;
+      ctx.globalAlpha = alpha * 0.6;
       ctx.strokeStyle = HALO;
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 3.0;
       ctx.beginPath();
       ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = r.color;
-      ctx.lineWidth = 1.7;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.globalAlpha = alpha * 0.7;
+      ctx.globalAlpha = alpha * 0.65;
       ctx.strokeStyle = IVORY;
-      ctx.lineWidth = 1.05;
+      ctx.lineWidth = 0.95;
       ctx.beginPath();
       ctx.arc(r.x, r.y, radius * 0.618, 0, Math.PI * 2);
       ctx.stroke();
@@ -663,30 +587,31 @@ export class PlaygroundLayerRenderer {
     ctx.restore();
   }
 
-  private drawInkMotes(ctx: CanvasRenderingContext2D, nowMs: number): void {
-    this.inkMotes = this.inkMotes.filter((m) => nowMs - m.bornAt < m.lifeMs);
-    if (this.inkMotes.length === 0) return;
+  private drawFloatingMathGlyphs(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    this.mathGlyphs = this.mathGlyphs.filter((g) => nowMs - g.bornAt < g.lifeMs);
+    if (this.mathGlyphs.length === 0) return;
 
     ctx.save();
-    for (const m of this.inkMotes) {
-      const p = (nowMs - m.bornAt) / m.lifeMs;
-      m.x += m.vx;
-      m.y += m.vy;
-      m.vx *= 0.94;
-      m.vy *= 0.94;
+    for (const g of this.mathGlyphs) {
+      const p = (nowMs - g.bornAt) / g.lifeMs;
+      g.x += g.vx;
+      g.y += g.vy;
+      g.vx *= 0.97;
+      g.vy *= 0.97;
 
-      const rad = m.size * (1 - p * 0.35);
-      ctx.globalAlpha = (1 - p) * 0.85;
-      ctx.fillStyle = HALO;
-      ctx.beginPath();
-      ctx.arc(m.x, m.y, rad + 1.0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.globalAlpha = (1 - p) * 0.95;
-      ctx.fillStyle = m.color;
-      ctx.beginPath();
-      ctx.arc(m.x, m.y, rad, 0, Math.PI * 2);
-      ctx.fill();
+      // Smooth fade-in then graceful dissolve
+      const fadeIn = Math.min(1, p * 4.5);
+      const fadeOut = 1 - Math.pow(p, 1.6);
+      ctx.globalAlpha = fadeIn * fadeOut * 0.92;
+      drawCrispMathText(
+        ctx,
+        g.glyph,
+        g.x,
+        g.y,
+        g.color,
+        `italic 500 ${g.size}px "Instrument Serif", Georgia, serif`,
+        'center'
+      );
     }
     ctx.restore();
   }
@@ -759,27 +684,22 @@ export class PlaygroundLayerRenderer {
   }
 
   /**
-   * Living Multi-Color Calligraphic Ribbon:
-   * Flows smoothly across a bespoke 3-tone harmonic color triad derived from the chosen ink,
-   * framed by a bold obsidian drafting halo and a bright archival ivory inner filament.
+   * Renders the calligraphic stroke strictly in the user's exact chosen pencil color,
+   * with velocity-responsive thickness, crisp obsidian contrast halo, and subtle wet-ink sheen at the tip.
    */
   private drawCalligraphicRibbon(
     ctx: CanvasRenderingContext2D,
     pts: TraceNode[],
-    baseColor: string,
-    isActive: boolean,
-    nowMs: number
+    exactColor: string,
+    isActive: boolean
   ): void {
     if (pts.length < 2) return;
-
-    const triad = buildHarmonicTriad(baseColor);
-    const phaseShift = nowMs * 0.00018;
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 1. Bold obsidian drafting halo (makes every curve pop clearly over any webcam room)
+    // 1. Crisp obsidian contrast halo so the stroke reads sharply over live camera video
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length - 1; i++) {
@@ -789,44 +709,30 @@ export class PlaygroundLayerRenderer {
     }
     ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
     ctx.strokeStyle = HALO;
-    ctx.lineWidth = 7.4;
+    ctx.lineWidth = 6.8;
     ctx.stroke();
 
-    // 2. Variable-width living harmonic color combination segments
-    const denom = Math.max(1, pts.length - 1);
+    // 2. Variable-width calligraphic ink strictly in the user's exact pencil color
+    ctx.strokeStyle = exactColor;
     for (let i = 1; i < pts.length; i++) {
       const p0 = pts[i - 1];
       const p1 = pts[i];
-      ctx.strokeStyle = sampleTriadColor(triad, i / denom, phaseShift);
-      ctx.lineWidth = p1.width * 1.24;
+      ctx.lineWidth = p1.width * 1.18;
       ctx.beginPath();
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p1.x, p1.y);
       ctx.stroke();
     }
 
-    // 3. Crisp luminous archival ivory inner filament
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length - 1; i++) {
-      const mx = (pts[i].x + pts[i + 1].x) * 0.5;
-      const my = (pts[i].y + pts[i + 1].y) * 0.5;
-      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
-    }
-    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-    ctx.strokeStyle = 'rgba(244, 241, 234, 0.52)';
-    ctx.lineWidth = 1.05;
-    ctx.stroke();
-
-    // 4. Dramatic wet-ink leading sheen right behind the active nib
+    // 3. Subtle luminous tip sheen only on the newest 16 points right behind the drawing nib
     if (isActive && pts.length > 4) {
-      const tailLen = Math.min(22, pts.length - 1);
+      const tailLen = Math.min(16, pts.length - 1);
       const startIdx = pts.length - 1 - tailLen;
       for (let i = startIdx; i < pts.length - 1; i++) {
         const frac = (i - startIdx) / tailLen;
         ctx.strokeStyle = IVORY;
-        ctx.globalAlpha = frac * 0.95;
-        ctx.lineWidth = 1.1 + frac * 1.9;
+        ctx.globalAlpha = frac * 0.55;
+        ctx.lineWidth = 0.8 + frac * 1.1;
         ctx.beginPath();
         ctx.moveTo(pts[i].x, pts[i].y);
         ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
@@ -839,22 +745,22 @@ export class PlaygroundLayerRenderer {
   }
 
   /**
-   * Living Harmonic Print: completed artwork breathes continuously with living
-   * triad color drift, a bold gliding phase-light glint, and breathing jewel nodes.
+   * Keeps completed Single-Stroke artwork subtly alive in the user's exact pencil color
+   * with a gliding light-glint along the curve and clean breathing anchor rings.
    */
   private drawLivingCompletedArtwork(
     ctx: CanvasRenderingContext2D,
     pts: TraceNode[],
-    color: string,
+    exactColor: string,
     nowMs: number
   ): void {
-    this.drawCalligraphicRibbon(ctx, pts, color, false, nowMs);
+    this.drawCalligraphicRibbon(ctx, pts, exactColor, false);
     if (pts.length < 8) return;
 
     const tSec = nowMs * 0.001;
-    const cycle = (tSec * 0.42) % 1;
+    const cycle = (tSec * 0.36) % 1;
     const headIdx = Math.floor(cycle * (pts.length - 1));
-    const glintLen = Math.min(22, Math.max(8, Math.floor(pts.length * 0.16)));
+    const glintLen = Math.min(18, Math.max(6, Math.floor(pts.length * 0.14)));
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -862,42 +768,27 @@ export class PlaygroundLayerRenderer {
       const idx = headIdx - k;
       if (idx < 1) break;
       const frac = 1 - k / glintLen;
-      ctx.globalAlpha = frac * 0.52;
-      ctx.strokeStyle = OCHRE;
-      ctx.lineWidth = 2.6 + frac * 2.4;
-      ctx.beginPath();
-      ctx.moveTo(pts[idx - 1].x, pts[idx - 1].y);
-      ctx.lineTo(pts[idx].x, pts[idx].y);
-      ctx.stroke();
-
-      ctx.globalAlpha = frac * 0.96;
+      ctx.globalAlpha = frac * 0.85;
       ctx.strokeStyle = IVORY;
-      ctx.lineWidth = 1.2 + frac * 1.8;
+      ctx.lineWidth = 1.0 + frac * 1.4;
       ctx.beginPath();
       ctx.moveTo(pts[idx - 1].x, pts[idx - 1].y);
       ctx.lineTo(pts[idx].x, pts[idx].y);
       ctx.stroke();
     }
 
-    const anchors = [0, Math.floor(pts.length * 0.5), pts.length - 1];
-    const pulse = 0.5 + 0.5 * Math.sin(tSec * 2.6);
+    const anchors = [0, pts.length - 1];
+    const pulse = 0.5 + 0.5 * Math.sin(tSec * 2.4);
     for (const idx of anchors) {
       const p = pts[idx];
       ctx.globalAlpha = 0.85;
       ctx.fillStyle = '#0C0D0E';
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 4.2 + pulse * 1.6, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 3.8 + pulse * 1.3, 0, Math.PI * 2);
       ctx.fill();
-
-      ctx.globalAlpha = 0.72 + pulse * 0.28;
-      ctx.strokeStyle = OCHRE;
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = exactColor;
+      ctx.lineWidth = 1.3;
       ctx.stroke();
-
-      ctx.fillStyle = IVORY;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 1.8, 0, Math.PI * 2);
-      ctx.fill();
     }
     ctx.restore();
   }
@@ -949,9 +840,10 @@ export class PlaygroundLayerRenderer {
   }
 
   /**
-   * High-Contrast Swiss Astronomical Orrery Epicycle Chain:
-   * Every primary ring, linkage, filament, and spectrum bar is backed by an obsidian
-   * contrast halo so it stands out unmistakably over live webcam video.
+   * Astronomical Horology Epicycle Chain with Living Mathematical Telemetry:
+   * - Top 4 orbits render in distinct observatory metals (Ochre, Celadon, Carmine, Ivory) with obsidian halos.
+   * - Top 3 rotating harmonics carry live box-free mathematical symbols & phase angles right on their orbits
+   *   (e.g. c₁·e^(iωt), live degree readout) — zero boxed widgets or equalizer bars.
    */
   private drawHorologyEpicycleChain(
     ctx: CanvasRenderingContext2D,
@@ -963,15 +855,15 @@ export class PlaygroundLayerRenderer {
     bloomScale: number,
     opacityMul: number,
     nowMs: number,
-    showArtFilaments: boolean
+    showMathAnnotations: boolean
   ): Vec2 {
     const cx = vp.dx + center.x * vp.drawW;
     const cy = vp.dy + center.y * vp.drawH;
     let x = cx;
     let y = cy;
     const tSec = nowMs * 0.001;
-    const primaryJoints: Vec2[] = [];
     const primaryMetals = [OCHRE, CELADON, CARMINE, IVORY];
+    const subscripts = ['₁', '₂', '₃'];
 
     ctx.save();
 
@@ -979,10 +871,10 @@ export class PlaygroundLayerRenderer {
     ctx.globalAlpha = 0.92 * opacityMul;
     ctx.fillStyle = '#0C0D0E';
     ctx.beginPath();
-    ctx.arc(cx, cy, 5.5 * bloomScale, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 4.8 * bloomScale, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = OCHRE;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     for (let i = 0; i < harmonicLimit; i++) {
@@ -995,8 +887,6 @@ export class PlaygroundLayerRenderer {
       x += rx * Math.cos(angle);
       y += ry * Math.sin(angle);
 
-      if (i < 4) primaryJoints.push({ x, y });
-
       const rVis = (Math.abs(rx) + Math.abs(ry)) * 0.5;
       if (rVis <= 1.6) continue;
 
@@ -1004,37 +894,36 @@ export class PlaygroundLayerRenderer {
       const depthFade = Math.max(0.28, 1 - i / Math.max(12, harmonicLimit * 0.65));
       const metal = primaryMetals[i] ?? IVORY;
 
-      // Obsidian halo behind primary orbits for crisp visibility over live webcam
       if (isPrimary) {
-        ctx.globalAlpha = 0.58 * opacityMul;
+        ctx.globalAlpha = 0.55 * opacityMul;
         ctx.strokeStyle = HALO;
-        ctx.lineWidth = 2.8;
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.ellipse(prevX, prevY, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
         ctx.stroke();
       }
 
       // Orbit ring
-      ctx.globalAlpha = (isPrimary ? 0.72 : 0.32 * depthFade) * opacityMul;
+      ctx.globalAlpha = (isPrimary ? 0.72 : 0.3 * depthFade) * opacityMul;
       ctx.strokeStyle = isPrimary ? metal : IVORY;
-      ctx.lineWidth = isPrimary ? 1.35 : 0.8;
+      ctx.lineWidth = isPrimary ? 1.3 : 0.75;
       ctx.beginPath();
       ctx.ellipse(prevX, prevY, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Bold vernier arc + astronomical degree graduations on primary orbits
+      // Vernier arc + degree ticks on primary orbits
       if (isPrimary && rVis > 14) {
-        ctx.globalAlpha = 0.96 * opacityMul;
+        ctx.globalAlpha = 0.95 * opacityMul;
         ctx.strokeStyle = metal;
-        ctx.lineWidth = 2.3;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.ellipse(prevX, prevY, Math.abs(rx), Math.abs(ry), 0, angle - 0.48, angle + 0.48);
+        ctx.ellipse(prevX, prevY, Math.abs(rx), Math.abs(ry), 0, angle - 0.45, angle + 0.45);
         ctx.stroke();
 
         const ticks = i === 0 ? 24 : 12;
-        ctx.globalAlpha = 0.62 * opacityMul;
+        ctx.globalAlpha = 0.58 * opacityMul;
         ctx.strokeStyle = IVORY;
-        ctx.lineWidth = 0.95;
+        ctx.lineWidth = 0.9;
         for (let k = 0; k < ticks; k++) {
           const ta = (k / ticks) * Math.PI * 2 + tSec * 0.08 * (i % 2 === 0 ? 1 : -1);
           const innerFrac = k % 3 === 0 ? 0.87 : 0.93;
@@ -1047,84 +936,58 @@ export class PlaygroundLayerRenderer {
         }
       }
 
-      // Articulated brass linkage arm with dark contrast halo
+      // Articulated brass linkage arm
       if (isPrimary) {
-        ctx.globalAlpha = 0.72 * opacityMul;
+        ctx.globalAlpha = 0.68 * opacityMul;
         ctx.strokeStyle = HALO;
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = 3.0;
         ctx.beginPath();
         ctx.moveTo(prevX, prevY);
         ctx.lineTo(x, y);
         ctx.stroke();
       }
 
-      ctx.globalAlpha = (isPrimary ? 0.96 : 0.65 * depthFade) * opacityMul;
+      ctx.globalAlpha = (isPrimary ? 0.95 : 0.6 * depthFade) * opacityMul;
       ctx.strokeStyle = isPrimary ? metal : OCHRE;
-      ctx.lineWidth = isPrimary ? 1.75 : 1.0;
+      ctx.lineWidth = isPrimary ? 1.65 : 0.95;
       ctx.beginPath();
       ctx.moveTo(prevX, prevY);
       ctx.lineTo(x, y);
       ctx.stroke();
 
-      // Obsidian-cored pivot jewel on primary joints
+      // Pivot jewel
       if (isPrimary) {
-        ctx.globalAlpha = 0.96 * opacityMul;
+        ctx.globalAlpha = 0.95 * opacityMul;
         ctx.fillStyle = '#0C0D0E';
         ctx.beginPath();
-        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+        ctx.arc(x, y, 3.0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = metal;
-        ctx.lineWidth = 1.35;
-        ctx.stroke();
-      }
-    }
-
-    // Noticeable Kinetic Harmonic String-Art Filaments connecting primary pivots to the live pen nib
-    if (showArtFilaments && primaryJoints.length >= 2) {
-      for (let j = 0; j < Math.min(3, primaryJoints.length); j++) {
-        const pj = primaryJoints[j];
-        const col = primaryMetals[j];
-
-        ctx.globalAlpha = 0.35 * opacityMul;
-        ctx.strokeStyle = HALO;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(pj.x, pj.y);
-        ctx.lineTo(x, y);
-        ctx.stroke();
-
-        ctx.globalAlpha = 0.62 * opacityMul;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1.05;
-        ctx.beginPath();
-        ctx.moveTo(pj.x, pj.y);
-        ctx.lineTo(x, y);
+        ctx.lineWidth = 1.3;
         ctx.stroke();
       }
 
-      // Live 12-bar Harmonic Spectrum |X_k| mounted on a crisp smoked-obsidian micro-plate
-      const barCount = Math.min(12, terms.length);
-      const maxAmp = Math.max(1e-4, terms[0]?.amp ?? 1);
-      const step = 5.4;
-      const specW = barCount * step + 10;
-      const specH = 26;
-      const sx0 = cx - specW * 0.5;
-      const sy0 = cy + 16;
+      // Living box-free mathematical harmonic labels orbiting the top 3 active epicycles
+      if (showMathAnnotations && i < 3 && rVis > 22) {
+        const deg = (((angle * 180) / Math.PI) % 360 + 360) % 360;
+        const lx = prevX + Math.cos(angle) * (Math.abs(rx) + 12);
+        const ly = prevY + Math.sin(angle) * (Math.abs(ry) + 12);
+        const freqSign = term.freq >= 0 ? `+${term.freq}` : `${term.freq}`;
+        const label =
+          i === 0
+            ? `c${subscripts[i]}·e^(i${freqSign}ωt)  ${deg.toFixed(0)}°`
+            : `c${subscripts[i]} (${freqSign}ω)  ${deg.toFixed(0)}°`;
 
-      ctx.globalAlpha = 0.82 * opacityMul;
-      ctx.fillStyle = 'rgba(10, 11, 13, 0.78)';
-      ctx.fillRect(sx0, sy0, specW, specH);
-      ctx.strokeStyle = 'rgba(223, 184, 107, 0.55)';
-      ctx.lineWidth = 0.85;
-      ctx.strokeRect(sx0, sy0, specW, specH);
-
-      ctx.globalAlpha = 0.94 * opacityMul;
-      for (let b = 0; b < barCount; b++) {
-        const term = terms[b];
-        const phasePulse = 0.62 + 0.38 * Math.abs(Math.cos(term.freq * tAngle + term.phase));
-        const bh = Math.max(3, (term.amp / maxAmp) * 19 * phasePulse * bloomScale);
-        ctx.fillStyle = b < 3 ? OCHRE : b < 7 ? CELADON : IVORY;
-        ctx.fillRect(sx0 + 6 + b * step, sy0 + specH * 0.5 - bh * 0.5, 3.0, bh);
+        ctx.globalAlpha = 0.92 * opacityMul;
+        drawCrispMathText(
+          ctx,
+          label,
+          lx,
+          ly,
+          metal,
+          '500 10px "IBM Plex Mono", monospace',
+          Math.cos(angle) >= 0 ? 'left' : 'right'
+        );
       }
     }
 
@@ -1133,23 +996,30 @@ export class PlaygroundLayerRenderer {
   }
 
   /**
-   * High-contrast orthogonal x(t) and y(t) projection guides & framing brackets.
+   * Complex-plane orthogonal projection axes with live Re(z) and Im(z) numerical readouts.
    */
   private drawHarmonicProjectionAxes(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
     bounds: SolvedStroke['bounds'],
+    center: Vec2,
     tip: Vec2,
     inkColor: string
   ): void {
-    const pad = 18;
+    const pad = 20;
     const left = vp.dx + bounds.minX * vp.drawW - pad;
     const right = vp.dx + bounds.maxX * vp.drawW + pad;
     const top = vp.dy + bounds.minY * vp.drawH - pad;
     const bottom = vp.dy + bounds.maxY * vp.drawH + pad;
 
+    // Live centered complex coordinates Re(z) and Im(z)
+    const cx = vp.dx + center.x * vp.drawW;
+    const cy = vp.dy + center.y * vp.drawH;
+    const reVal = (tip.x - cx) / Math.max(1, vp.drawW * 0.25);
+    const imVal = -(tip.y - cy) / Math.max(1, vp.drawH * 0.25);
+
     ctx.save();
-    // Crisp corner framing brackets with dark backing
+    // Crisp corner framing brackets
     const br = 11;
     const corners: [number, number, number, number][] = [
       [left, top, 1, 1],
@@ -1157,24 +1027,24 @@ export class PlaygroundLayerRenderer {
       [left, bottom, 1, -1],
       [right, bottom, -1, -1],
     ];
-    for (const [cx, cy, dx, dy] of corners) {
+    for (const [bx, by, dx, dy] of corners) {
       ctx.strokeStyle = HALO;
       ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(cx + dx * br, cy);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(cx, cy + dy * br);
+      ctx.moveTo(bx + dx * br, by);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(bx, by + dy * br);
       ctx.stroke();
 
       ctx.strokeStyle = 'rgba(244, 241, 234, 0.62)';
-      ctx.lineWidth = 1.15;
+      ctx.lineWidth = 1.1;
       ctx.stroke();
     }
 
     // Orthogonal x(t) and y(t) projection hairlines
     ctx.setLineDash([3, 4]);
-    ctx.strokeStyle = 'rgba(223, 184, 107, 0.62)';
-    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = 'rgba(223, 184, 107, 0.56)';
+    ctx.lineWidth = 0.95;
     ctx.beginPath();
     ctx.moveTo(tip.x, top);
     ctx.lineTo(tip.x, bottom);
@@ -1183,24 +1053,45 @@ export class PlaygroundLayerRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Crisp moving projection beads on top and left rails
+    // Moving projection beads + live Re(z) & Im(z) values
     for (const [px, py] of [
       [tip.x, top],
       [left, tip.y],
     ]) {
       ctx.fillStyle = '#0C0D0E';
       ctx.beginPath();
-      ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+      ctx.arc(px, py, 4.0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = inkColor;
       ctx.beginPath();
-      ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+      ctx.arc(px, py, 2.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = IVORY;
       ctx.lineWidth = 0.9;
       ctx.stroke();
     }
+
+    const reSign = reVal >= 0 ? '+' : '';
+    const imSign = imVal >= 0 ? '+' : '';
+    drawCrispMathText(
+      ctx,
+      `Re(z) = ${reSign}${reVal.toFixed(2)}`,
+      tip.x,
+      top - 11,
+      OCHRE,
+      '500 10px "IBM Plex Mono", monospace',
+      'center'
+    );
+    drawCrispMathText(
+      ctx,
+      `Im(z) = ${imSign}${imVal.toFixed(2)}i`,
+      left - 8,
+      tip.y,
+      CELADON,
+      '500 10px "IBM Plex Mono", monospace',
+      'right'
+    );
     ctx.restore();
   }
 
@@ -1222,18 +1113,18 @@ export class PlaygroundLayerRenderer {
         ctx,
         stroke.points,
         vp,
-        'rgba(244, 241, 234, 0.24)',
-        1.1,
+        'rgba(244, 241, 234, 0.22)',
+        1.05,
         'rgba(10, 11, 13, 0.35)'
       );
     }
     ctx.restore();
 
-    // 2. Render all completed & active living multi-color calligraphic ribbons
+    // 2. Render all completed & active strokes strictly in their exact chosen pencil color
     for (let s = 0; s < this.solvedStrokes.length; s++) {
       const st = this.solvedStrokes[s];
       if (st.trace.length < 2) continue;
-      this.drawCalligraphicRibbon(ctx, st.trace, st.color, s === this.activeSolvedIdx, nowMs);
+      this.drawCalligraphicRibbon(ctx, st.trace, st.color, s === this.activeSolvedIdx);
     }
 
     // 3. Multi-Stroke Harmonic Chord Handoff
@@ -1257,7 +1148,7 @@ export class PlaygroundLayerRenderer {
 
         ctx.fillStyle = '#0C0D0E';
         ctx.beginPath();
-        ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
+        ctx.arc(bx, by, 7.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = OCHRE;
         ctx.lineWidth = 1.4;
@@ -1265,14 +1156,14 @@ export class PlaygroundLayerRenderer {
 
         ctx.fillStyle = IVORY;
         ctx.beginPath();
-        ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
+        ctx.arc(bx, by, 3.4, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
         ctx.restore();
         return;
       } else {
-        this.spawnRipple(this.chordHandoff.to.x, this.chordHandoff.to.y, nowMs, 460, 52, OCHRE);
+        this.spawnRipple(this.chordHandoff.to.x, this.chordHandoff.to.y, nowMs, 440, 48, OCHRE);
         this.chordHandoff = null;
         this.strokeBloomStartMs = nowMs;
         this.strokeTraceStartMs = nowMs + 260;
@@ -1280,7 +1171,7 @@ export class PlaygroundLayerRenderer {
       }
     }
 
-    // 4. Active Epicycle Orrery + Time-Normalized Cinematic Tracing
+    // 4. Active Epicycle Orrery + Living Mathematical Symbols + Time-Normalized Tracing
     const current = this.solvedStrokes[this.activeSolvedIdx];
     if (current && current.terms.length > 0) {
       const harmonicLimit = Math.min(state.epicycleHarmonics, current.terms.length);
@@ -1333,24 +1224,23 @@ export class PlaygroundLayerRenderer {
       );
 
       if (!isBlooming) {
-        this.drawHarmonicProjectionAxes(ctx, vp, current.bounds, tip, current.color);
+        this.drawHarmonicProjectionAxes(ctx, vp, current.bounds, current.center, tip, current.color);
 
+        // Emit refined drifting mathematical glyphs (∑, π, φ, ∫, ω, ∂, ∞, Δ) along the nib's tangent
         if (current.trace.length >= 2) {
           const a = current.trace[current.trace.length - 2];
           const b = current.trace[current.trace.length - 1];
           const dx = b.x - a.x;
           const dy = b.y - a.y;
-          if (Math.hypot(dx, dy) > 1.6 && Math.random() < 0.55) {
-            const triad = buildHarmonicTriad(current.color);
-            const moteCol = sampleTriadColor(triad, rawProg, nowMs * 0.00018);
-            this.spawnInkMote(tip.x, tip.y, dx, dy, nowMs, moteCol);
+          if (Math.hypot(dx, dy) > 1.5) {
+            this.spawnMathGlyph(tip.x, tip.y, dx, dy, nowMs, IVORY);
           }
         }
 
-        // Bold precision rotating 4-point compass drafting nib with obsidian halo
+        // Precision rotating 4-point compass drafting nib + live phase θ readout
         ctx.save();
         ctx.translate(tip.x, tip.y);
-        ctx.rotate(nowMs * 0.0045);
+        ctx.rotate(nowMs * 0.0042);
 
         ctx.strokeStyle = HALO;
         ctx.lineWidth = 2.8;
@@ -1366,25 +1256,36 @@ export class PlaygroundLayerRenderer {
         ctx.stroke();
 
         ctx.strokeStyle = IVORY;
-        ctx.lineWidth = 1.25;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
 
         ctx.fillStyle = '#0C0D0E';
         ctx.beginPath();
-        ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+        ctx.arc(0, 0, 5.0, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = current.color;
         ctx.beginPath();
-        ctx.arc(0, 0, 4.0, 0, Math.PI * 2);
+        ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = IVORY;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
         ctx.restore();
 
+        // Live phase & harmonic readout floating cleanly beside the nib
+        drawCrispMathText(
+          ctx,
+          `θ = ${tAngle.toFixed(2)} rad`,
+          tip.x + 14,
+          tip.y - 12,
+          IVORY,
+          '500 10px "IBM Plex Mono", monospace',
+          'left'
+        );
+
         if (rawProg >= 1) {
-          this.spawnRipple(tip.x, tip.y, nowMs, 560, 46, current.color);
+          this.spawnRipple(tip.x, tip.y, nowMs, 520, 44, current.color);
 
           if (state.sketchMode === 'single') {
             this.singleCompletedTrace = {
