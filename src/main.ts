@@ -49,20 +49,25 @@ function mountLayout() {
   root.innerHTML = `
     <header class="instrument-bar">
       <div class="brand">
+        <svg class="brand__logo" viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+          <circle cx="14" cy="14" r="11.5" fill="none" stroke="rgba(239, 236, 228, 0.34)" stroke-width="0.9"/>
+          <line x1="14" y1="1.5" x2="14" y2="3.8" stroke="rgba(200, 162, 90, 0.75)" stroke-width="0.9"/>
+          <line x1="14" y1="24.2" x2="14" y2="26.5" stroke="rgba(200, 162, 90, 0.75)" stroke-width="0.9"/>
+          <line x1="1.5" y1="14" x2="3.8" y2="14" stroke="rgba(200, 162, 90, 0.75)" stroke-width="0.9"/>
+          <line x1="24.2" y1="14" x2="26.5" y2="14" stroke="rgba(200, 162, 90, 0.75)" stroke-width="0.9"/>
+          <path d="M14 5.8 L20.4 20.6 M14 5.8 L7.6 20.6" fill="none" stroke="#EFECE4" stroke-width="1.35" stroke-linecap="round"/>
+          <path d="M8.6 16.8 Q14 12.2 19.4 16.8" fill="none" stroke="#C8A25A" stroke-width="1.2" stroke-linecap="round"/>
+          <circle cx="14" cy="5.8" r="1.7" fill="#D94E2A"/>
+          <circle cx="14" cy="14.6" r="1.3" fill="#EFECE4"/>
+        </svg>
         <span class="brand__name">Axioma</span>
-        <span class="brand__subtitle">Spatial Mathematics Instrument</span>
+        <span class="brand__subtitle">Spatial Mathematics Observatory</span>
       </div>
 
-      <nav class="tab-rail" aria-label="Instrument modes">
-        <button class="tab-btn is-active" data-tab="equations">
-          <span class="tab-btn__num">01</span>Equations
-        </button>
-        <button class="tab-btn" data-tab="geometry">
-          <span class="tab-btn__num">02</span>Geometry
-        </button>
-        <button class="tab-btn" data-tab="playground">
-          <span class="tab-btn__num">03</span>Playground
-        </button>
+      <nav class="tab-rail" aria-label="Observatory modes">
+        <button class="tab-btn is-active" data-tab="equations">Equations</button>
+        <button class="tab-btn" data-tab="geometry">Geometry</button>
+        <button class="tab-btn" data-tab="playground">Playground</button>
       </nav>
 
       <div class="optical-controls">
@@ -93,17 +98,12 @@ function mountLayout() {
 
         <div id="calibration-gate" class="calibration-gate">
           <div class="calibration-plate">
-            <div class="calibration-plate__eyebrow">ON-DEVICE OPTICAL INSTRUMENT · ZERO CLOUD</div>
+            <div class="calibration-plate__eyebrow">ON-DEVICE OPTICAL OBSERVATORY · ZERO CLOUD</div>
             <h1 class="calibration-plate__title">Observe the mathematics of your own motion.</h1>
             <p class="calibration-plate__desc">
               Axioma requests your laptop camera solely for local WebAssembly &amp; WebGL inference.
               Humans, objects, animals, expressions, and geometry are analyzed 100% locally.
             </p>
-            <div class="calibration-plate__specs">
-              <div><span class="spec-key">BIOMETRICS</span><span class="spec-val">Face + Tongue + Arms</span></div>
-              <div><span class="spec-key">CENSUS</span><span class="spec-val">Humans · Objects · Animals</span></div>
-              <div><span class="spec-key">PRIVACY</span><span class="spec-val">100% Local</span></div>
-            </div>
             <button id="init-camera-btn" class="btn-primary" type="button">
               Initialize Optical Sensor
             </button>
@@ -194,7 +194,6 @@ function renderSubbar(subbar: HTMLElement): void {
             ? `<button class="chip-toggle" data-action="clear-epicycles">Clear</button>`
             : ''
       }
-      <button class="chip-toggle ${p.blinkPulsesEnabled ? 'is-on' : ''}" data-action="toggle-pulses">Blink Pulses</button>
     `;
   }
 }
