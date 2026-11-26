@@ -105,7 +105,6 @@ export class KatexInspector {
     container.innerHTML = `
       <section class="plate-card ${f.isBlinking ? 'plate-card--alert' : ''}">
         <header class="plate-card__head">
-          <span class="plate-index">EQ. 01</span>
           <span class="plate-title">Ocular Blink Mechanics</span>
           <span class="plate-status ${f.isBlinking ? 'is-active' : ''}">${
             f.isBlinking ? 'BLINK' : f.detected ? 'LOCKED' : 'IDLE'
@@ -127,7 +126,6 @@ export class KatexInspector {
 
       <section class="plate-card ${m.isTongueOut ? 'plate-card--alert' : ''}">
         <header class="plate-card__head">
-          <span class="plate-index">EQ. 02</span>
           <span class="plate-title">Oral &amp; Tongue Kinematics</span>
           <span class="plate-status ${m.isTongueOut ? 'is-active' : m.isMouthOpen ? 'is-celadon' : ''}">${
             m.isTongueOut ? 'TONGUE OUT' : m.isMouthOpen ? 'OPEN' : 'CLOSED'
@@ -143,7 +141,6 @@ export class KatexInspector {
 
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">EQ. 03</span>
           <span class="plate-title">Arm &amp; Hand Kinematics</span>
           <span class="plate-status ${h || p.detected ? 'is-celadon' : ''}">${
             h ? h.handedness.toUpperCase() : p.detected ? 'ARMS' : 'IDLE'
@@ -156,7 +153,6 @@ export class KatexInspector {
 
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">EQ. 04</span>
           <span class="plate-title">3D Head Pose &amp; Golden Proportion</span>
           <span class="plate-status">${f.detected ? 'SO(3)' : 'IDLE'}</span>
         </header>
@@ -174,7 +170,6 @@ export class KatexInspector {
 
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">EQ. 05</span>
           <span class="plate-title">Entity Census &amp; Proportions</span>
           <span class="plate-status is-celadon">${
             frame.counts.humans + frame.counts.objects + frame.counts.animals
@@ -237,7 +232,6 @@ export class KatexInspector {
     container.innerHTML = `
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">GEO. 01</span>
           <span class="plate-title">Scene Entity Patterns</span>
           <span class="plate-status is-celadon">${
             frame.counts.humans + frame.counts.objects + frame.counts.animals
@@ -257,7 +251,6 @@ export class KatexInspector {
 
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">GEO. 02</span>
           <span class="plate-title">Harmonic Constellation (MST)</span>
           <span class="plate-status">${mstEdges} CHORDS</span>
         </header>
@@ -267,7 +260,6 @@ export class KatexInspector {
 
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">GEO. 03</span>
           <span class="plate-title">Natural Phyllotaxis &amp; Golden Ratio</span>
         </header>
         <div class="tex-block">${phylloTex}</div>
@@ -323,7 +315,6 @@ export class KatexInspector {
     container.innerHTML = `
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">LAB. 01</span>
           <span class="plate-title">${primaryTitle}</span>
           <span class="plate-status ${badgeClass}">${badgeText}</span>
         </header>
@@ -333,7 +324,6 @@ export class KatexInspector {
 
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">LAB. 02</span>
           <span class="plate-title">${isSketch ? 'Spatial Sketch Telemetry' : 'Live Gesture Couplings'}</span>
         </header>
         ${

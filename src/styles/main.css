@@ -56,8 +56,13 @@ body {
 
 .brand {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  gap: 11px;
+}
+
+.brand__logo {
+  display: block;
+  flex-shrink: 0;
 }
 
 .brand__name {
