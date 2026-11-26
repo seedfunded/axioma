@@ -125,7 +125,7 @@ function mountLayout() {
                 </svg>
               </span>
               <span class="shutter-trigger__label">Initialize Optical Sensor</span>
-              <span class="shutter-trigger__meta" aria-hidden="true">F/1.4 · ↗</span>
+              <span class="shutter-trigger__meta" aria-hidden="true">↗</span>
             </button>
             <div id="calibration-status" class="calibration-status"></div>
           </div>
