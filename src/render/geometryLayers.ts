@@ -8,8 +8,8 @@ import type {
 } from '../types';
 import { PHI } from '../math/metrics';
 import {
+  drawAlignedMobiusStrip,
   drawContinuousSquareSpiral,
-  drawMobiusStrip,
   drawStellatedDodecahedron,
   drawTrefoilKnot,
 } from './mathSculptures';
@@ -179,12 +179,10 @@ export class GeometryLayerRenderer {
   }
 
   /**
-   * Composes 4 iconic, mathematically exact geometric sculptures harmoniously across
-   * the upper body — each distinct in mathematical family & visual function:
-   * 1. Center Torso: 3D Small Stellated Dodecahedron {5/2, 5} (Kepler-Poinsot Polyhedron)
-   * 2. Upper Collarbone: 3D Parametric Möbius Strip (non-orientable ruled surface)
-   * 3. Left & Right Shoulders: Continuous Square Spirals (Whirling Nested Squares)
-   * 4. Left & Right Elbows: 3D Trefoil Torus Knots (2, 3)
+   * Full-body & full-arm pose-locked mathematical sculpture ensemble:
+   * - Every sculpture is anchored to its anatomical bone segment's midpoint, length,
+   *   and orientation angle so it scales generously, stays aligned in any pose,
+   *   and never overlaps or leaves arms bare.
    */
   private drawBodySacredGeometry(
     ctx: CanvasRenderingContext2D,
@@ -196,7 +194,7 @@ export class GeometryLayerRenderer {
     const lm = frame.pose.landmarks;
     const ok = (i: number): Vec2 | null => {
       const p = lm[i];
-      if (!p || p.x < -0.2 || p.x > 1.2 || p.y < -0.2 || p.y > 1.3) return null;
+      if (!p || p.x < -0.25 || p.x > 1.25 || p.y < -0.25 || p.y > 1.35) return null;
       return { x: this.projX(p.x, vp), y: this.projY(p.y, vp) };
     };
 
@@ -204,46 +202,124 @@ export class GeometryLayerRenderer {
     const sR = ok(12);
     const eL = ok(13);
     const eR = ok(14);
+    const wL = ok(15);
+    const wR = ok(16);
+    const hL = ok(23);
+    const hR = ok(24);
     if (!sL || !sR) return;
 
-    const shoulderW = Math.max(56, Math.hypot(sR.x - sL.x, sR.y - sL.y));
-    const shMidX = (sL.x + sR.x) * 0.5;
-    const shMidY = (sL.y + sR.y) * 0.5;
+    const shoulderW = Math.max(64, Math.hypot(sR.x - sL.x, sR.y - sL.y));
+    const shMid: Vec2 = { x: (sL.x + sR.x) * 0.5, y: (sL.y + sR.y) * 0.5 };
     const shAngle = Math.atan2(sR.y - sL.y, sR.x - sL.x);
 
-    const chestCx = shMidX;
-    const chestCy = shMidY + shoulderW * 0.42;
+    const downX = -Math.sin(shAngle);
+    const downY = Math.cos(shAngle);
 
-    // 1. Upper Collarbone — 3D Parametric Möbius Strip bridging shoulders gracefully
-    drawMobiusStrip(
-      ctx,
-      shMidX,
-      shMidY + shoulderW * 0.04,
-      shoulderW * 0.34,
-      shoulderW * 0.085,
-      tSec,
-      shAngle
-    );
+    const hipMid: Vec2 =
+      hL && hR
+        ? { x: (hL.x + hR.x) * 0.5, y: (hL.y + hR.y) * 0.5 }
+        : {
+            x: shMid.x + downX * shoulderW * 1.32,
+            y: shMid.y + downY * shoulderW * 1.32,
+          };
 
-    // 2. Center Chest — 3D Small Stellated Dodecahedron {5/2, 5}
-    const yawRad = frame.face.detected ? ((frame.face.yawDeg * Math.PI) / 180) * 0.45 : 0;
+    const torsoLen = Math.max(shoulderW * 0.95, Math.hypot(hipMid.x - shMid.x, hipMid.y - shMid.y));
+    const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => ({
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+    });
+
+    // 0. Delicate structural alignment chords threading all zones into one unified piece
+    ctx.save();
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.28)';
+    ctx.lineWidth = 0.75;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath();
+    ctx.moveTo(sL.x, sL.y); ctx.lineTo(sR.x, sR.y);
+    ctx.moveTo(shMid.x, shMid.y); ctx.lineTo(hipMid.x, hipMid.y);
+    if (eL) { ctx.moveTo(sL.x, sL.y); ctx.lineTo(eL.x, eL.y); }
+    if (eL && wL) { ctx.moveTo(eL.x, eL.y); ctx.lineTo(wL.x, wL.y); }
+    if (eR) { ctx.moveTo(sR.x, sR.y); ctx.lineTo(eR.x, eR.y); }
+    if (eR && wR) { ctx.moveTo(eR.x, eR.y); ctx.lineTo(wR.x, wR.y); }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 1. Center Chest (36% down torso) — Generous 3D Small Stellated Dodecahedron {5/2, 5}
+    const chestCenter = lerpPt(shMid, hipMid, 0.36);
+    const yawRad = frame.face.detected ? ((frame.face.yawDeg * Math.PI) / 180) * 0.4 : 0;
     drawStellatedDodecahedron(
       ctx,
-      chestCx,
-      chestCy,
-      shoulderW * 0.34,
+      chestCenter.x,
+      chestCenter.y,
+      Math.min(shoulderW * 0.46, torsoLen * 0.34),
       tSec,
       yawRad,
       shAngle
     );
 
-    // 3. Bilateral Shoulders — Counter-rotating Continuous Square Spirals (Whirling Squares)
-    drawContinuousSquareSpiral(ctx, sL.x, sL.y, shoulderW * 0.28, tSec, 1);
-    drawContinuousSquareSpiral(ctx, sR.x, sR.y, shoulderW * 0.28, tSec, -1);
+    // 2. Lower Torso / Waist Belt (78% down torso) — Horizontal Pose-Locked 3D Möbius Strip
+    const waistCenter = lerpPt(shMid, hipMid, 0.78);
+    drawAlignedMobiusStrip(
+      ctx,
+      waistCenter.x,
+      waistCenter.y,
+      shoulderW * 0.46,
+      shoulderW * 0.095,
+      shAngle,
+      tSec,
+      0.34
+    );
 
-    // 4. Bilateral Elbows — 3D Trefoil Torus Knots (2, 3)
-    if (eL) drawTrefoilKnot(ctx, eL.x, eL.y, shoulderW * 0.22, tSec, 0);
-    if (eR) drawTrefoilKnot(ctx, eR.x, eR.y, shoulderW * 0.22, tSec, Math.PI);
+    // 3. Upper Arms (Shoulder -> Elbow) — Two Bone-Aligned Continuous Square Spirals per arm
+    const drawUpperArmSpirals = (sh: Vec2, el: Vec2 | null, dir: number) => {
+      if (!el) {
+        drawContinuousSquareSpiral(ctx, sh.x, sh.y, shoulderW * 0.30, shAngle, tSec, dir);
+        return;
+      }
+      const armLen = Math.hypot(el.x - sh.x, el.y - sh.y);
+      const armAng = Math.atan2(el.y - sh.y, el.x - sh.x);
+      const s1 = Math.max(40, Math.min(shoulderW * 0.32, armLen * 0.44));
+      const s2 = s1 * 0.82;
+      const p1 = lerpPt(sh, el, 0.24);
+      const p2 = lerpPt(sh, el, 0.68);
+      drawContinuousSquareSpiral(ctx, p1.x, p1.y, s1, armAng, tSec, dir);
+      drawContinuousSquareSpiral(ctx, p2.x, p2.y, s2, armAng, tSec, -dir);
+    };
+    drawUpperArmSpirals(sL, eL, 1);
+    drawUpperArmSpirals(sR, eR, -1);
+
+    // 4. Elbows — Pose-Aligned 3D Trefoil Torus Knots (2, 3)
+    const drawElbowKnot = (sh: Vec2, el: Vec2 | null, wr: Vec2 | null, phase: number) => {
+      if (!el) return;
+      const a1 = Math.atan2(sh.y - el.y, sh.x - el.x);
+      const a2 = wr ? Math.atan2(wr.y - el.y, wr.x - el.x) : a1 + Math.PI;
+      const bisect = (a1 + a2) * 0.5;
+      drawTrefoilKnot(ctx, el.x, el.y, shoulderW * 0.23, tSec, bisect, phase);
+    };
+    drawElbowKnot(sL, eL, wL, 0);
+    drawElbowKnot(sR, eR, wR, Math.PI);
+
+    // 5. Forearms (Elbow -> Wrist) — Elongated Pose-Locked 3D Möbius Ribbons bridging to Hands
+    const drawForearmRibbon = (el: Vec2 | null, wr: Vec2 | null, phaseShift: number) => {
+      if (!el || !wr) return;
+      const len = Math.hypot(wr.x - el.x, wr.y - el.y);
+      if (len < 34) return;
+      const mid = lerpPt(el, wr, 0.5);
+      const ang = Math.atan2(wr.y - el.y, wr.x - el.x);
+      drawAlignedMobiusStrip(
+        ctx,
+        mid.x,
+        mid.y,
+        len * 0.40,
+        Math.max(14, shoulderW * 0.068),
+        ang,
+        tSec + phaseShift,
+        0.28
+      );
+    };
+    drawForearmRibbon(eL, wL, 0);
+    drawForearmRibbon(eR, wR, 1.8);
   }
 
   /**
