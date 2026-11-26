@@ -145,7 +145,7 @@ export interface GeometryLayerOptions {
   handTrails: boolean;
 }
 
-export type PlaygroundMode = 'lissajous' | 'rose' | 'epicycles';
+export type PlaygroundMode = 'lissajous' | 'rose';
 export type SketchMode = 'off' | 'single' | 'multi';
 
 export interface PlaygroundState {
@@ -153,6 +153,8 @@ export interface PlaygroundState {
   sketchMode: SketchMode;
   sketchPlaying: boolean;
   sketchStrokeCount: number;
+  sketchColor: string;
+  eraserActive: boolean;
   blinkPulsesEnabled: boolean;
   epicycleHarmonics: number;
   isDrawingStroke: boolean;

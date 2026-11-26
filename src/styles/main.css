@@ -406,6 +406,51 @@ input[type='range'].precision-slider::-webkit-slider-thumb:hover {
   background: rgba(200, 162, 90, 0.16);
 }
 
+.chip-toggle--danger.is-on {
+  border-color: var(--carmine);
+  background: rgba(217, 78, 42, 0.2);
+  color: var(--ivory);
+}
+
+.ink-palette {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border: 1px solid var(--hairline);
+  background: rgba(12, 13, 14, 0.55);
+}
+
+.ink-palette__label {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--stone);
+  margin-right: 2px;
+}
+
+.ink-swatch {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid rgba(239, 236, 228, 0.28);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.ink-swatch:hover {
+  transform: scale(1.14);
+  border-color: var(--ivory);
+}
+
+.ink-swatch.is-selected {
+  transform: scale(1.16);
+  border: 2px solid var(--ivory);
+  box-shadow: 0 0 0 1px var(--bg-obsidian);
+}
+
 .inspector-scroll {
   flex: 1;
   overflow-y: auto;
