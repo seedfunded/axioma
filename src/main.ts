@@ -156,9 +156,11 @@ function renderSubbar(subbar: HTMLElement): void {
       <button class="chip-toggle chip-toggle--accent ${p.sketchMode === 'single' ? 'is-on' : ''}" data-sketch="single">Single Stroke</button>
       <button class="chip-toggle chip-toggle--accent ${p.sketchMode === 'multi' ? 'is-on' : ''}" data-sketch="multi">Multi Stroke</button>
       ${
-        isSketch
+        p.sketchMode === 'multi'
           ? `<button class="chip-toggle ${p.sketchPlaying ? 'is-on' : ''}" data-action="toggle-fourier">${p.sketchPlaying ? 'Stop Fourier' : 'Start Fourier'}</button>
              <button class="chip-toggle" data-action="clear-epicycles">Clear</button>`
+          : isSketch
+            ? `<button class="chip-toggle" data-action="clear-epicycles">Clear</button>`
           : `<button class="chip-toggle chip-toggle--accent ${p.mode === 'lissajous' ? 'is-on' : ''}" data-mode="lissajous">Lissajous</button>
              <button class="chip-toggle chip-toggle--accent ${p.mode === 'rose' ? 'is-on' : ''}" data-mode="rose">Rhodonea Rose</button>
              <button class="chip-toggle chip-toggle--accent ${p.mode === 'epicycles' ? 'is-on' : ''}" data-mode="epicycles">Preset Epicycles</button>
@@ -305,19 +307,24 @@ function bootstrap(): void {
         ? ui.video.videoWidth / ui.video.videoHeight
         : 16 / 9;
 
+    const highFreqHandOnly =
+      state.activeTab === 'playground' && state.playground.sketchMode !== 'off';
     const detectEntities =
-      state.activeTab === 'equations' || state.activeTab === 'geometry';
+      !highFreqHandOnly && (state.activeTab === 'equations' || state.activeTab === 'geometry');
     const computeBodyMask =
-      state.activeTab === 'geometry' && state.geometryLayers.bodyPatterns;
+      !highFreqHandOnly && state.activeTab === 'geometry' && state.geometryLayers.bodyPatterns;
 
     const vision = tracker.detect(
       ui.video,
       nowMs,
       state.mirrorVideo,
       detectEntities,
-      computeBodyMask
+      computeBodyMask,
+      highFreqHandOnly
     );
-    const motion = opticalFlow.compute(ui.video, state.mirrorVideo);
+    const motion = highFreqHandOnly
+      ? { kineticEnergy: 0, dominantAngleDeg: 0, activeCells: 0, vectors: [] }
+      : opticalFlow.compute(ui.video, state.mirrorVideo);
 
     if (vision) {
       const face = metrics.updateFace(

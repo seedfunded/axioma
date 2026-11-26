@@ -107,6 +107,9 @@ export class VisionTracker {
       baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate },
       runningMode: 'VIDEO',
       numHands: 2,
+      minHandDetectionConfidence: 0.45,
+      minHandPresenceConfidence: 0.45,
+      minTrackingConfidence: 0.45,
     });
   }
 
@@ -126,7 +129,8 @@ export class VisionTracker {
     nowMs: number,
     mirror: boolean,
     detectEntities: boolean,
-    computeBodyMask: boolean
+    computeBodyMask: boolean,
+    highFreqHandOnly = false
   ): VisionFrameResult | null {
     if (!this.ready || !this.faceLandmarker || !this.handLandmarker) return null;
     if (video.readyState < 2 || video.videoWidth === 0) return null;
@@ -139,24 +143,24 @@ export class VisionTracker {
       z: p.z,
     });
 
-    const faceRes = this.faceLandmarker.detectForVideo(video, nowMs);
     const handRes = this.handLandmarker.detectForVideo(video, nowMs);
-    const poseRes = this.poseLandmarker?.detectForVideo(video, nowMs);
+    const faceRes = highFreqHandOnly ? null : this.faceLandmarker.detectForVideo(video, nowMs);
+    const poseRes = highFreqHandOnly ? null : this.poseLandmarker?.detectForVideo(video, nowMs);
 
-    const rawFace = faceRes.faceLandmarks?.[0]?.map(mapPoint);
+    const rawFace = faceRes?.faceLandmarks?.[0]?.map(mapPoint);
     const faceLandmarks = rawFace ? smoothLandmarks(this.prevFace, rawFace, 0.62) : undefined;
     this.prevFace = faceLandmarks;
 
-    const faceMatrix = faceRes.facialTransformationMatrixes?.[0]?.data;
+    const faceMatrix = faceRes?.facialTransformationMatrixes?.[0]?.data;
 
     const blendshapes: Record<string, number> = {};
-    const cats = faceRes.faceBlendshapes?.[0]?.categories ?? [];
+    const cats = faceRes?.faceBlendshapes?.[0]?.categories ?? [];
     for (const c of cats) {
       blendshapes[c.categoryName] = c.score;
     }
 
     let tongueChromaScore = 0;
-    if (faceLandmarks && faceLandmarks.length > 400) {
+    if (!highFreqHandOnly && faceLandmarks && faceLandmarks.length > 400) {
       const jawOpen = blendshapes['jawOpen'] ?? 0;
       if (jawOpen > 0.22) {
         tongueChromaScore = this.oralSampler.measureTonguePresence(
@@ -171,9 +175,9 @@ export class VisionTracker {
     }
 
     const rawHands = (handRes.landmarks ?? []).map((hand) => hand.map(mapPoint));
-    const handsLandmarks = rawHands.map((h, i) =>
-      smoothLandmarks(this.prevHands[i], h, 0.68)
-    );
+    const handsLandmarks = highFreqHandOnly
+      ? rawHands
+      : rawHands.map((h, i) => smoothLandmarks(this.prevHands[i], h, 0.68));
     this.prevHands = handsLandmarks;
 
     const handedness = (handRes.handednesses ?? []).map((h) => {
