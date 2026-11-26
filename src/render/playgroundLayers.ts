@@ -269,23 +269,10 @@ export class PlaygroundLayerRenderer {
     if (isErasing && fingerPt) {
       state.isDrawingStroke = false;
       this.activeStroke = [];
-      // Swipe over any stroke (while pointing or pinching, or even gently touching) to erase it cleanly
+      // Real-life partial eraser: removes ONLY the portion under the fingertip ring and splits cleanly
       if (pen.isDrawing) {
-        const eraseRadiusPx = 24;
-        const beforeCount = this.drawnStrokes.length;
-        this.drawnStrokes = this.drawnStrokes.filter((stroke) => {
-          for (const pt of stroke.points) {
-            const sx = vp.dx + pt.x * vp.drawW;
-            const sy = vp.dy + pt.y * vp.drawH;
-            if (Math.hypot(sx - fingerPt.x, sy - fingerPt.y) <= eraseRadiusPx) {
-              return false; // Erase this stroke
-            }
-          }
-          return true;
-        });
-        if (this.drawnStrokes.length !== beforeCount) {
-          state.sketchStrokeCount = this.drawnStrokes.length;
-        }
+        this.erasePortionAt(fingerPt, 22, vp);
+        state.sketchStrokeCount = this.drawnStrokes.length;
       }
     } else {
       state.isDrawingStroke = pen.isDrawing && !suppressDraw;
@@ -328,7 +315,7 @@ export class PlaygroundLayerRenderer {
     } else if (!isMulti && this.singleCompletedTrace && this.singleCompletedTrace.points.length > 1) {
       this.drawCompletedSingleTrace(ctx);
     } else {
-      this.drawRecordedStrokes(ctx, vp, state.sketchColor, isErasing ? fingerPt : null);
+      this.drawRecordedStrokes(ctx, vp, state.sketchColor);
     }
 
     // 4. Render Living Kinetic Astrolabe Medallions (Multi-Stroke ONLY)
@@ -336,7 +323,7 @@ export class PlaygroundLayerRenderer {
       this.drawLivingMedallions(ctx, medallions, state, nowMs, dwellProgress);
     }
 
-    // 5. Render Precision Fingertip Cursor (Air-Pen or Dashed Eraser Aperture)
+    // 5. Render Precision Fingertip Cursor (Air-Pen or Real-Life Eraser Aperture)
     if (fingerPt) {
       this.drawFingertipCursor(
         ctx,
@@ -344,6 +331,7 @@ export class PlaygroundLayerRenderer {
         state.sketchColor,
         state.isDrawingStroke,
         isErasing,
+        pen.isDrawing,
         overAnyButton,
         dwellProgress
       );
@@ -362,7 +350,7 @@ export class PlaygroundLayerRenderer {
             ? 'FOURIER COMPLETE — POINT 1 FINGER TO WRITE A NEW SHAPE'
             : 'SINGLE-STROKE READY — POINT 1 FINGER (OR PINCH) TO WRITE';
     } else if (state.eraserActive) {
-      statusText = `ERASER ACTIVE (${this.drawnStrokes.length} STROKES) — POINT OVER ANY STROKE TO ERASE`;
+      statusText = `ERASER ACTIVE (${this.drawnStrokes.length} STROKES) — POINT 1 FINGER TO ERASE ONLY TOUCHED PORTIONS`;
     } else {
       statusText = state.sketchPlaying
         ? `MULTI-STROKE FOURIER (${this.solvedStrokes.length} STROKES) — HOLD 0.5s ON STOP`
@@ -390,36 +378,70 @@ export class PlaygroundLayerRenderer {
     ctx.restore();
   }
 
+  /**
+   * Real-life partial stroke eraser:
+   * Subdivides long segments for pixel-accurate edges, deletes only points inside
+   * the fingertip eraser circle, and splits surviving portions into clean independent strokes.
+   */
+  private erasePortionAt(fingerPt: Vec2, radiusPx: number, vp: VideoViewport): void {
+    const nextStrokes: ColoredStroke[] = [];
+    const maxStepPx = 5.5;
+
+    for (const stroke of this.drawnStrokes) {
+      if (stroke.points.length < 2) continue;
+
+      const dense: Vec2[] = [stroke.points[0]];
+      for (let i = 1; i < stroke.points.length; i++) {
+        const prev = stroke.points[i - 1];
+        const curr = stroke.points[i];
+        const segPx = Math.hypot((curr.x - prev.x) * vp.drawW, (curr.y - prev.y) * vp.drawH);
+        if (segPx > maxStepPx) {
+          const steps = Math.ceil(segPx / maxStepPx);
+          for (let s = 1; s < steps; s++) {
+            const t = s / steps;
+            dense.push({
+              x: prev.x + (curr.x - prev.x) * t,
+              y: prev.y + (curr.y - prev.y) * t,
+            });
+          }
+        }
+        dense.push(curr);
+      }
+
+      let currentRun: Vec2[] = [];
+      for (const pt of dense) {
+        const sx = vp.dx + pt.x * vp.drawW;
+        const sy = vp.dy + pt.y * vp.drawH;
+        const insideEraser = Math.hypot(sx - fingerPt.x, sy - fingerPt.y) <= radiusPx;
+
+        if (!insideEraser) {
+          currentRun.push(pt);
+        } else {
+          if (currentRun.length >= 3) {
+            nextStrokes.push({ points: currentRun, color: stroke.color });
+          }
+          currentRun = [];
+        }
+      }
+      if (currentRun.length >= 3) {
+        nextStrokes.push({ points: currentRun, color: stroke.color });
+      }
+    }
+
+    this.drawnStrokes = nextStrokes;
+  }
+
   private drawRecordedStrokes(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
-    activeColor: string,
-    eraserPt: Vec2 | null
+    activeColor: string
   ): void {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
     for (const stroke of this.drawnStrokes) {
-      let highlightedForErase = false;
-      if (eraserPt) {
-        for (const pt of stroke.points) {
-          const sx = vp.dx + pt.x * vp.drawW;
-          const sy = vp.dy + pt.y * vp.drawH;
-          if (Math.hypot(sx - eraserPt.x, sy - eraserPt.y) <= 28) {
-            highlightedForErase = true;
-            break;
-          }
-        }
-      }
-      this.airSketch.drawSmoothStroke(
-        ctx,
-        stroke.points,
-        vp,
-        highlightedForErase ? CARMINE : stroke.color,
-        highlightedForErase ? 3.2 : 2.4,
-        HALO
-      );
+      this.airSketch.drawSmoothStroke(ctx, stroke.points, vp, stroke.color, 2.4, HALO);
     }
 
     if (this.activeStroke.length > 1) {
@@ -787,28 +809,35 @@ export class PlaygroundLayerRenderer {
     inkColor: string,
     isDrawing: boolean,
     isErasing: boolean,
+    isActivelyErasing: boolean,
     isHoveringBtn: boolean,
     dwellProgress: number
   ): void {
     ctx.save();
 
     if (isErasing) {
-      // Crisp architectural dashed Eraser Aperture Ring
+      if (isActivelyErasing) {
+        ctx.fillStyle = 'rgba(217, 78, 42, 0.22)';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       ctx.strokeStyle = HALO;
       ctx.lineWidth = 3.2;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 22, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.strokeStyle = CARMINE;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = isActivelyErasing ? CARMINE : IVORY;
+      ctx.lineWidth = isActivelyErasing ? 1.8 : 1.3;
+      ctx.setLineDash(isActivelyErasing ? [] : [5, 4]);
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 22, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = CARMINE;
+      ctx.fillStyle = isActivelyErasing ? CARMINE : IVORY;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 2.4, 0, Math.PI * 2);
       ctx.fill();

@@ -174,9 +174,14 @@ function renderSubbar(subbar: HTMLElement): void {
                ${inkColors
                  .map(
                    (c) =>
-                     `<button class="ink-swatch ${p.sketchColor === c.hex && !p.eraserActive ? 'is-selected' : ''}" data-color="${c.hex}" title="${c.name}" style="background:${c.hex}"></button>`
+                     `<button class="ink-swatch ${p.sketchColor.toUpperCase() === c.hex.toUpperCase() && !p.eraserActive ? 'is-selected' : ''}" data-color="${c.hex}" title="${c.name}" style="background:${c.hex}"></button>`
                  )
                  .join('')}
+               <label class="ink-custom ${!inkColors.some((c) => c.hex.toUpperCase() === p.sketchColor.toUpperCase()) && !p.eraserActive ? 'is-selected' : ''}" title="Open full color plate">
+                 <input type="color" class="ink-custom__input" value="${p.sketchColor}" aria-label="Choose custom pencil color" />
+                 <span class="ink-custom__dot" style="background:${p.sketchColor}"></span>
+                 <span class="ink-custom__hex">${p.sketchColor.toUpperCase()}</span>
+               </label>
              </div>`
           : ''
       }
@@ -221,6 +226,22 @@ function bootstrap(): void {
     ui.opacityVal.textContent = state.pureGeometry
       ? '0%'
       : `${Math.round(state.cameraOpacity * 100)}%`;
+  });
+
+  ui.subbar.addEventListener('input', (ev) => {
+    const input = ev.target as HTMLInputElement;
+    if (input.classList.contains('ink-custom__input')) {
+      state.playground.sketchColor = input.value.toUpperCase();
+      state.playground.eraserActive = false;
+      const customWrap = input.closest('.ink-custom');
+      const dot = customWrap?.querySelector('.ink-custom__dot') as HTMLElement | null;
+      const hex = customWrap?.querySelector('.ink-custom__hex') as HTMLElement | null;
+      if (dot) dot.style.background = state.playground.sketchColor;
+      if (hex) hex.textContent = state.playground.sketchColor;
+      ui.subbar.querySelectorAll('.ink-swatch.is-selected').forEach((el) => el.classList.remove('is-selected'));
+      customWrap?.classList.add('is-selected');
+      ui.subbar.querySelector('[data-action="toggle-eraser"]')?.classList.remove('is-on');
+    }
   });
 
   ui.subbar.addEventListener('click', (ev) => {
