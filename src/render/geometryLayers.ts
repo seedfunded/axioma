@@ -74,6 +74,10 @@ export class GeometryLayerRenderer {
       this.drawBiometricFaceWeb(ctx, vp, frame);
     }
 
+    if ((options.faceWeb || options.bodyPatterns) && frame.pose.detected) {
+      this.drawNeckCollarSpiderWeb(ctx, vp, frame);
+    }
+
     if (options.goldenSpiral && frame.face.detected && frame.face.faceBounds) {
       this.drawGoldenSpiralOverlay(ctx, vp, frame.face.faceBounds);
     }
@@ -174,6 +178,167 @@ export class GeometryLayerRenderer {
       ctx.beginPath();
       ctx.arc(ex, ey, 8.5, 0, Math.PI * 2);
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Seamless geodesic spider-web spanning from the lower jawline/chin down the neck
+   * and fanning out across the trapezius, collarbone, and upper chest — matching the
+   * exact architectural craft of the Biometric Face Web.
+   */
+  private drawNeckCollarSpiderWeb(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    frame: TelemetryFrame
+  ): void {
+    const poseLm = frame.pose.landmarks;
+    if (poseLm.length < 25) return;
+
+    const okPose = (i: number): Vec2 | null => {
+      const p = poseLm[i];
+      if (!p || p.x < -0.25 || p.x > 1.25 || p.y < -0.25 || p.y > 1.35) return null;
+      return { x: this.projX(p.x, vp), y: this.projY(p.y, vp) };
+    };
+
+    const sL = okPose(11);
+    const sR = okPose(12);
+    if (!sL || !sR) return;
+
+    const shoulderW = Math.max(64, Math.hypot(sR.x - sL.x, sR.y - sL.y));
+    const shMid: Vec2 = { x: (sL.x + sR.x) * 0.5, y: (sL.y + sR.y) * 0.5 };
+    const shAngle = Math.atan2(sR.y - sL.y, sR.x - sL.x);
+
+    // Orthogonal right (along shoulders) and down (into torso) unit vectors
+    const rightX = Math.cos(shAngle);
+    const rightY = Math.sin(shAngle);
+    const downX = -Math.sin(shAngle);
+    const downY = Math.cos(shAngle);
+
+    const pts: [number, number][] = [];
+
+    // 1. Top row: stitch directly to lower jawline landmarks of Face Web when available
+    let chinPt: Vec2;
+    const faceLm = frame.face.landmarks;
+    const jawIndices = [136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365];
+    if (frame.face.detected && faceLm.length > 400) {
+      for (const idx of jawIndices) {
+        const p = faceLm[idx];
+        if (p) pts.push([this.projX(p.x, vp), this.projY(p.y, vp)]);
+      }
+      chinPt = { x: this.projX(faceLm[152].x, vp), y: this.projY(faceLm[152].y, vp) };
+    } else {
+      chinPt = {
+        x: shMid.x - downX * shoulderW * 0.28,
+        y: shMid.y - downY * shoulderW * 0.28,
+      };
+      for (let i = -3; i <= 3; i++) {
+        const u = i / 3;
+        pts.push([
+          chinPt.x + rightX * u * shoulderW * 0.16 - downX * Math.abs(u) * shoulderW * 0.04,
+          chinPt.y + rightY * u * shoulderW * 0.16 - downY * Math.abs(u) * shoulderW * 0.04,
+        ]);
+      }
+    }
+
+    // Sternal notch sits slightly below shoulder midpoint
+    const sternalNotch: Vec2 = {
+      x: shMid.x + downX * shoulderW * 0.06,
+      y: shMid.y + downY * shoulderW * 0.06,
+    };
+
+    const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => ({
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+    });
+
+    // 2. Two curved anatomical neck rings (t = 0.35 and t = 0.68 between chin & sternal notch)
+    const neckSpecs = [
+      { t: 0.34, halfW: shoulderW * 0.155, count: 5, dip: shoulderW * 0.02 },
+      { t: 0.68, halfW: shoulderW * 0.195, count: 7, dip: shoulderW * 0.035 },
+    ];
+    for (const ring of neckSpecs) {
+      const c = lerpPt(chinPt, sternalNotch, ring.t);
+      for (let i = 0; i < ring.count; i++) {
+        const u = (i / (ring.count - 1)) * 2 - 1; // -1..1
+        const curveDip = (1 - u * u) * ring.dip;
+        pts.push([
+          c.x + rightX * u * ring.halfW + downX * curveDip,
+          c.y + rightY * u * ring.halfW + downY * curveDip,
+        ]);
+      }
+    }
+
+    // 3. Clavicle & upper-chest yoke rings fanning cleanly across below-neck collar region
+    const collarSpecs = [
+      { drop: shoulderW * 0.03, halfW: shoulderW * 0.34, count: 9, arch: shoulderW * 0.06 },
+      { drop: shoulderW * 0.13, halfW: shoulderW * 0.39, count: 9, arch: shoulderW * 0.075 },
+      { drop: shoulderW * 0.22, halfW: shoulderW * 0.31, count: 7, arch: shoulderW * 0.055 },
+    ];
+    for (const row of collarSpecs) {
+      const baseX = shMid.x + downX * row.drop;
+      const baseY = shMid.y + downY * row.drop;
+      for (let i = 0; i < row.count; i++) {
+        const u = (i / (row.count - 1)) * 2 - 1;
+        const droop = (1 - u * u) * row.arch;
+        pts.push([
+          baseX + rightX * u * row.halfW + downX * droop,
+          baseY + rightY * u * row.halfW + downY * droop,
+        ]);
+      }
+    }
+
+    if (pts.length < 10) return;
+
+    const maxEdge = shoulderW * 0.25;
+    const delaunay = Delaunay.from(pts);
+    const { triangles } = delaunay;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < triangles.length; i += 3) {
+      const a = pts[triangles[i]];
+      const b = pts[triangles[i + 1]];
+      const c = pts[triangles[i + 2]];
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= maxEdge) {
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+      }
+      if (Math.hypot(b[0] - c[0], b[1] - c[1]) <= maxEdge) {
+        ctx.moveTo(b[0], b[1]);
+        ctx.lineTo(c[0], c[1]);
+      }
+      if (Math.hypot(c[0] - a[0], c[1] - a[1]) <= maxEdge) {
+        ctx.moveTo(c[0], c[1]);
+        ctx.lineTo(a[0], a[1]);
+      }
+    }
+
+    // Exact same two-tier spider-web drafting finish as the Face Web
+    ctx.strokeStyle = OBSIDIAN_HALO;
+    ctx.lineWidth = 1.85;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(239, 236, 228, 0.44)';
+    ctx.lineWidth = 0.78;
+    ctx.stroke();
+
+    // Subtle warm ochre central throat-to-sternum meridian continuing from Face Web
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.62)';
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.moveTo(chinPt.x, chinPt.y);
+    ctx.lineTo(sternalNotch.x + downX * shoulderW * 0.19, sternalNotch.y + downY * shoulderW * 0.19);
+    ctx.stroke();
+
+    // Glowing micro-nodes at spider-web intersections
+    ctx.fillStyle = IVORY;
+    for (const [px, py] of pts) {
+      ctx.beginPath();
+      ctx.arc(px, py, 1.3, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
