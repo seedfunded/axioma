@@ -1,3 +1,4 @@
+import { Delaunay } from 'd3-delaunay';
 import type {
   DetectedEntity,
   GeometryLayerOptions,
@@ -12,7 +13,15 @@ const CARMINE = '#D94E2A';
 const CELADON = '#5C9B8A';
 const OCHRE = '#C8A25A';
 const OBSIDIAN_HALO = 'rgba(12, 13, 14, 0.58)';
-const GOLDEN_ANGLE_RAD = Math.PI * (3 - Math.sqrt(5)); // ~137.5077°
+const GOLDEN_ANGLE_RAD = Math.PI * (3 - Math.sqrt(5));
+
+const BIOMETRIC_FACE_INDICES = [
+  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379,
+  378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127,
+  162, 21, 54, 103, 67, 109, 33, 133, 159, 145, 160, 158, 362, 263, 386, 374,
+  385, 387, 1, 4, 6, 168, 197, 195, 5, 98, 327, 61, 291, 13, 14, 78, 308,
+  70, 105, 107, 336, 296, 300, 50, 280, 205, 425, 199,
+];
 
 interface TrailPoint {
   x: number;
@@ -49,23 +58,22 @@ export class GeometryLayerRenderer {
       this.drawVectorField(ctx, vp, frame);
     }
 
-    // 1. Pure Sacred & Natural Geometric Patterns on Human Body, Arms, Hands, & Mouth/Tongue
-    //    (Zero stick lines or wireframe meshes in Geometry mode!)
     if (options.bodyPatterns) {
       this.drawBodySacredGeometry(ctx, vp, frame, tSec);
       this.drawHandSacredMandalas(ctx, vp, frame, tSec);
       this.drawOralGeometry(ctx, vp, frame, tSec);
     }
 
-    // 2. Golden Ratio & Fibonacci Spiral on Primary Human Face
+    if (options.faceWeb && frame.face.detected) {
+      this.drawBiometricFaceWeb(ctx, vp, frame);
+    }
+
     if (options.goldenSpiral && frame.face.detected && frame.face.faceBounds) {
       this.drawGoldenSpiralOverlay(ctx, vp, frame.face.faceBounds);
     }
 
-    // 3. Per-Entity Sacred Geometric Patterns (OBJECT 1, OBJECT 2, ANIMAL 1, HUMAN 2...)
     if (options.objectPatterns && frame.entities.length > 0) {
       for (const ent of frame.entities) {
-        // HUMAN 1 already receives the dedicated full-body + Golden Spiral geometry
         if (ent.category === 'human' && ent.index === 1 && (frame.face.detected || frame.pose.detected)) {
           continue;
         }
@@ -73,21 +81,97 @@ export class GeometryLayerRenderer {
       }
     }
 
-    // 4. Clean Harmonic Minimum Spanning Tree (MST) Constellation
     if (options.constellation) {
       this.drawHarmonicConstellation(ctx, vp, frame);
     }
 
-    // 5. Decaying Hand Trajectory Splines
     if (options.handTrails) {
       this.updateAndDrawTrails(ctx, vp, frame);
     }
   }
 
-  /**
-   * Renders pure sacred geometric patterns over the torso (Seed/Flower of Life rosette
-   * + clipped hexagonal lattice) and along the arms (harmonic overlapping Vesica circles).
-   */
+  private drawBiometricFaceWeb(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    frame: TelemetryFrame
+  ): void {
+    const lm = frame.face.landmarks;
+    const pts: [number, number][] = [];
+    for (const idx of BIOMETRIC_FACE_INDICES) {
+      const p = lm[idx];
+      if (p) pts.push([this.projX(p.x, vp), this.projY(p.y, vp)]);
+    }
+    if (pts.length < 10) return;
+
+    const faceW = frame.face.faceBounds
+      ? frame.face.faceBounds.w * vp.drawW
+      : vp.drawW * 0.22;
+    const maxEdge = faceW * 0.42;
+
+    const delaunay = Delaunay.from(pts);
+    const { triangles } = delaunay;
+
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < triangles.length; i += 3) {
+      const a = pts[triangles[i]];
+      const b = pts[triangles[i + 1]];
+      const c = pts[triangles[i + 2]];
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= maxEdge) {
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+      }
+      if (Math.hypot(b[0] - c[0], b[1] - c[1]) <= maxEdge) {
+        ctx.moveTo(b[0], b[1]);
+        ctx.lineTo(c[0], c[1]);
+      }
+      if (Math.hypot(c[0] - a[0], c[1] - a[1]) <= maxEdge) {
+        ctx.moveTo(c[0], c[1]);
+        ctx.lineTo(a[0], a[1]);
+      }
+    }
+
+    ctx.strokeStyle = OBSIDIAN_HALO;
+    ctx.lineWidth = 1.85;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(239, 236, 228, 0.44)';
+    ctx.lineWidth = 0.78;
+    ctx.stroke();
+
+    const meridian = [10, 168, 6, 1, 13, 14, 152];
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.65)';
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    meridian.forEach((idx, k) => {
+      const p = lm[idx];
+      if (!p) return;
+      const x = this.projX(p.x, vp);
+      const y = this.projY(p.y, vp);
+      if (k === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = IVORY;
+    for (const [px, py] of pts) {
+      ctx.beginPath();
+      ctx.arc(px, py, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const eye of [frame.face.leftEyeCenter, frame.face.rightEyeCenter]) {
+      const ex = this.projX(eye.x, vp);
+      const ey = this.projY(eye.y, vp);
+      ctx.strokeStyle = 'rgba(92, 155, 138, 0.75)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 8.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   private drawBodySacredGeometry(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
@@ -126,47 +210,63 @@ export class GeometryLayerRenderer {
       chestCy - shoulderW * 0.48,
       shoulderW * 1.08,
       shoulderW * 1.24,
-      'rgba(92, 155, 138, 0.24)'
+      'rgba(92, 155, 138, 0.22)'
     );
     ctx.restore();
 
-    // B. Sacred Flower of Life / 12-Fold Harmonic Rosette centered on sternum
+    // B. Golden Torus & 8-Lobe Harmonic Rose (Kepler/Da Vinci Astronomical Plate)
     ctx.save();
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.55)';
-    ctx.lineWidth = 0.95;
-    ctx.beginPath();
-    ctx.arc(chestCx, chestCy, chestR, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(239, 236, 228, 0.36)';
-    ctx.beginPath();
-    ctx.arc(chestCx, chestCy, chestR * 0.618, 0, Math.PI * 2);
-    ctx.stroke();
-
-    const petalR = chestR * 0.46;
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.48)';
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI) / 3 + tSec * 0.08;
+    for (const mult of [1.0, 0.618, 0.382]) {
+      ctx.strokeStyle = mult === 1.0 ? 'rgba(200, 162, 90, 0.56)' : 'rgba(239, 236, 228, 0.34)';
+      ctx.lineWidth = mult === 1.0 ? 1.0 : 0.8;
       ctx.beginPath();
-      ctx.arc(chestCx + Math.cos(a) * petalR, chestCy + Math.sin(a) * petalR, petalR, 0, Math.PI * 2);
+      ctx.arc(chestCx, chestCy, chestR * mult, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Inscribed sacred hexagram (Star of David / Metatron core)
-    ctx.strokeStyle = 'rgba(239, 236, 228, 0.44)';
+    const torusOrbits = 12;
+    const orbitOffset = chestR * 0.36;
+    const orbitR = chestR * 0.58;
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.36)';
+    ctx.lineWidth = 0.75;
+    for (let i = 0; i < torusOrbits; i++) {
+      const a = (i * Math.PI * 2) / torusOrbits + tSec * 0.06;
+      ctx.beginPath();
+      ctx.arc(
+        chestCx + Math.cos(a) * orbitOffset,
+        chestCy + Math.sin(a) * orbitOffset,
+        orbitR,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = 'rgba(239, 236, 228, 0.62)';
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    const steps = 180;
+    for (let i = 0; i <= steps; i++) {
+      const th = (i / steps) * Math.PI * 2;
+      const rr = chestR * (0.58 + 0.34 * Math.cos(8 * th + tSec * 0.2));
+      const x = chestCx + Math.cos(th) * rr;
+      const y = chestCy + Math.sin(th) * rr;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.65)';
     ctx.lineWidth = 0.85;
-    for (const offset of [0, Math.PI]) {
-      ctx.beginPath();
-      for (let k = 0; k < 3; k++) {
-        const a = offset - Math.PI / 2 + (k * Math.PI * 2) / 3;
-        const px = chestCx + Math.cos(a) * chestR * 0.86;
-        const py = chestCy + Math.sin(a) * chestR * 0.86;
-        if (k === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.stroke();
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI * 2) / 16;
+      const inner = i % 4 === 0 ? chestR * 0.9 : chestR * 0.94;
+      ctx.moveTo(chestCx + Math.cos(a) * inner, chestCy + Math.sin(a) * inner);
+      ctx.lineTo(chestCx + Math.cos(a) * (chestR * 1.04), chestCy + Math.sin(a) * (chestR * 1.04));
     }
+    ctx.stroke();
     ctx.restore();
 
     // C. Arm Harmonic Vesica Chains (overlapping sacred circles along upper arms & forearms)

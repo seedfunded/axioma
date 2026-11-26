@@ -135,6 +135,7 @@ export class MetricsEngine {
     landmarks: Vec3[] | undefined,
     matrixData: Float32Array | number[] | undefined,
     blendshapes: Record<string, number>,
+    tongueChromaScore: number,
     nowMs: number,
     aspect: number,
     onBlink?: (leftEye: Vec2, rightEye: Vec2) => void
@@ -203,9 +204,14 @@ export class MetricsEngine {
     const mar = mouthHeight / mouthWidth;
 
     const jawOpen = blendshapes['jawOpen'] ?? Math.min(1, mar * 1.4);
-    // Combine neural tongueOut blendshape with wide-open MAR heuristic for crisp response
-    const rawTongue = blendshapes['tongueOut'] ?? 0;
-    const isTongueOut = rawTongue > 0.26 || (jawOpen > 0.38 && rawTongue > 0.14);
+    const blendTongue = blendshapes['tongueOut'] ?? 0;
+    // Combine neural blendshape + oral chroma score + wide jaw aperture for rock-solid tongue detection
+    const combinedTongue = Math.min(
+      1,
+      Math.max(blendTongue, jawOpen > 0.28 ? tongueChromaScore * 0.92 : 0)
+    );
+    const isTongueOut =
+      combinedTongue > 0.34 || (jawOpen > 0.42 && mar > 0.42 && tongueChromaScore > 0.25);
     const isMouthOpen = mar > 0.18 || jawOpen > 0.22 || isTongueOut;
 
     if (isTongueOut && !this.wasTongueOut) {
@@ -216,7 +222,7 @@ export class MetricsEngine {
     const mouth: MouthMetrics = {
       mar,
       jawOpen,
-      tongueOut: rawTongue,
+      tongueOut: combinedTongue,
       isMouthOpen,
       isTongueOut,
       tongueCount: this.tongueCount,

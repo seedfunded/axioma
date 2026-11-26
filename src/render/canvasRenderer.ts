@@ -282,8 +282,8 @@ export class CanvasRenderer {
   }
 
   /**
-   * Draws live mouth aperture caliper (MAR) and fitted parabolic tongue curve when
-   * the mouth opens or tongue is extended.
+   * Draws an accurate architectural spider-web geodesic mesh over the open mouth
+   * and extended tongue using real inner-lip landmarks + radial parabolic rings.
    */
   private drawMouthTongueEquations(
     ctx: CanvasRenderingContext2D,
@@ -294,67 +294,121 @@ export class CanvasRenderer {
     const m = frame.face.mouth;
     if (!m.isMouthOpen && !m.isTongueOut) return;
 
-    const uX = vp.dx + m.upperLip.x * vp.drawW;
-    const uY = vp.dy + m.upperLip.y * vp.drawH;
-    const lX = vp.dx + m.lowerLip.x * vp.drawW;
-    const lY = vp.dy + m.lowerLip.y * vp.drawH;
+    const lm = frame.face.landmarks;
+    const px = (i: number) => vp.dx + lm[i].x * vp.drawW;
+    const py = (i: number) => vp.dy + lm[i].y * vp.drawH;
+
+    const innerLipIdx = [78, 191, 80, 82, 13, 312, 310, 308, 324, 317, 14, 87];
+    const lipRing = innerLipIdx
+      .filter((i) => !!lm[i])
+      .map((i) => ({ x: px(i), y: py(i) }));
+    if (lipRing.length < 8) return;
+
     const cLX = vp.dx + m.leftCorner.x * vp.drawW;
     const cLY = vp.dy + m.leftCorner.y * vp.drawH;
     const cRX = vp.dx + m.rightCorner.x * vp.drawW;
     const cRY = vp.dy + m.rightCorner.y * vp.drawH;
+    const uY = vp.dy + m.upperLip.y * vp.drawH;
+    const lY = vp.dy + m.lowerLip.y * vp.drawH;
+    const cx = (cLX + cRX) * 0.5;
+    const cy = (uY + lY) * 0.5;
+    const mouthW = Math.max(22, Math.hypot(cRX - cLX, cRY - cLY));
 
-    const mouthW = Math.max(20, Math.hypot(cRX - cLX, cRY - cLY));
     const accent = m.isTongueOut ? CARMINE : OCHRE;
 
     ctx.save();
-    // Horizontal & vertical oral aperture calipers
-    ctx.strokeStyle = HALO;
-    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
     ctx.beginPath();
-    ctx.moveTo(cLX, cLY); ctx.lineTo(cRX, cRY);
-    ctx.moveTo(uX, uY); ctx.lineTo(lX, lY);
-    ctx.stroke();
-
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    // Parabolic tongue extension curve y = a(x - x0)^2 + y0
-    if (m.isTongueOut) {
-      const cx = (uX + lX) * 0.5;
-      const depth = mouthW * (0.55 + m.tongueOut * 0.5);
-      ctx.strokeStyle = HALO;
-      ctx.lineWidth = 3.0;
-      ctx.beginPath();
-      ctx.moveTo(cLX + mouthW * 0.14, (cLY + lY) * 0.5);
-      ctx.quadraticCurveTo(cx, lY + depth, cRX - mouthW * 0.14, (cRY + lY) * 0.5);
-      ctx.stroke();
-
-      ctx.strokeStyle = CARMINE;
-      ctx.lineWidth = 1.45;
-      ctx.stroke();
-
-      // Axis of symmetry vector down the tongue midline
-      ctx.strokeStyle = IVORY;
-      ctx.lineWidth = 0.9;
-      ctx.setLineDash([2, 3]);
-      ctx.beginPath();
-      ctx.moveTo(cx, uY);
-      ctx.lineTo(cx, lY + depth * 0.55);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      this.drawPrecisionJoint(ctx, cx, lY + depth * 0.55, 3.5, CARMINE);
-      this.drawMicroPill(
-        ctx,
-        cRX + 10,
-        lY + 8,
-        `TONGUE ${(m.tongueOut * 100).toFixed(0)}% · MAR ${m.mar.toFixed(2)}`,
-        CARMINE
-      );
-    } else {
-      this.drawMicroPill(ctx, cRX + 10, lY + 4, `MAR ${m.mar.toFixed(2)}`, OCHRE);
+    for (let i = 0; i < lipRing.length; i++) {
+      const a = lipRing[i];
+      const b = lipRing[(i + 1) % lipRing.length];
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(a.x, a.y);
     }
+
+    for (let i = 0; i < lipRing.length; i++) {
+      const a = lipRing[i];
+      const b = lipRing[(i + 1) % lipRing.length];
+      const ax = cx + (a.x - cx) * 0.52;
+      const ay = cy + (a.y - cy) * 0.52;
+      const bx = cx + (b.x - cx) * 0.52;
+      const by = cy + (b.y - cy) * 0.52;
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+    }
+
+    const tongueDepth = m.isTongueOut
+      ? mouthW * (0.48 + m.tongueOut * 0.42)
+      : mouthW * 0.22;
+    const spokes = 7;
+    const rings = 3;
+    const tongueGrid: { x: number; y: number }[][] = [];
+
+    for (let r = 1; r <= rings; r++) {
+      const frac = r / rings;
+      const ringPts: { x: number; y: number }[] = [];
+      for (let s = 0; s < spokes; s++) {
+        const u = (s / (spokes - 1)) * 2 - 1;
+        const x = cx + u * (mouthW * 0.42 * (0.42 + frac * 0.58));
+        const y = cy + tongueDepth * frac * (1 - 0.55 * u * u);
+        ringPts.push({ x, y });
+      }
+      tongueGrid.push(ringPts);
+    }
+
+    for (let r = 0; r < rings; r++) {
+      const curr = tongueGrid[r];
+      for (let s = 0; s < spokes; s++) {
+        if (s < spokes - 1) {
+          ctx.moveTo(curr[s].x, curr[s].y);
+          ctx.lineTo(curr[s + 1].x, curr[s + 1].y);
+        }
+        const prev = r === 0 ? { x: cx, y: cy } : tongueGrid[r - 1][s];
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(curr[s].x, curr[s].y);
+        if (r > 0 && s < spokes - 1) {
+          ctx.moveTo(tongueGrid[r - 1][s].x, tongueGrid[r - 1][s].y);
+          ctx.lineTo(curr[s + 1].x, curr[s + 1].y);
+        }
+      }
+    }
+
+    ctx.strokeStyle = HALO;
+    ctx.lineWidth = 2.1;
+    ctx.stroke();
+
+    ctx.strokeStyle = m.isTongueOut ? 'rgba(217, 78, 42, 0.85)' : 'rgba(239, 236, 228, 0.65)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    ctx.fillStyle = IVORY;
+    for (const pt of lipRing) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const ring of tongueGrid) {
+      for (const pt of ring) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 1.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    this.drawPrecisionJoint(ctx, cx, cy, 3.0, accent);
+
+    this.drawMicroPill(
+      ctx,
+      cRX + 12,
+      cy + 4,
+      m.isTongueOut
+        ? `TONGUE ${(m.tongueOut * 100).toFixed(0)}% · MAR ${m.mar.toFixed(2)}`
+        : `ORAL MAR ${m.mar.toFixed(2)}`,
+      accent
+    );
     ctx.restore();
   }
 
