@@ -9,10 +9,14 @@ export interface EpicycleTerm {
 }
 
 /**
- * Resamples a 2D polyline to N evenly spaced points centered around (0, 0).
+ * Resamples a 2D polyline to N evenly spaced points, returning both the
+ * centroid (for exact multi-stroke spatial placement) and centered offsets.
  */
-export function resampleCentered(points: Vec2[], targetCount = 96): Vec2[] {
-  if (points.length < 4) return [];
+export function resampleWithCenter(
+  points: Vec2[],
+  targetCount = 72
+): { center: Vec2; centered: Vec2[] } | null {
+  if (points.length < 4) return null;
 
   const dists: number[] = [0];
   let total = 0;
@@ -22,7 +26,7 @@ export function resampleCentered(points: Vec2[], targetCount = 96): Vec2[] {
     total += Math.hypot(dx, dy);
     dists.push(total);
   }
-  if (total < 1e-4) return [];
+  if (total < 1e-4) return null;
 
   const resampled: Vec2[] = [];
   let seg = 0;
@@ -48,7 +52,18 @@ export function resampleCentered(points: Vec2[], targetCount = 96): Vec2[] {
   cx /= resampled.length;
   cy /= resampled.length;
 
-  return resampled.map((p) => ({ x: p.x - cx, y: p.y - cy }));
+  return {
+    center: { x: cx, y: cy },
+    centered: resampled.map((p) => ({ x: p.x - cx, y: p.y - cy })),
+  };
+}
+
+/**
+ * Resamples a 2D polyline to N evenly spaced points centered around (0, 0).
+ */
+export function resampleCentered(points: Vec2[], targetCount = 96): Vec2[] {
+  const res = resampleWithCenter(points, targetCount);
+  return res ? res.centered : [];
 }
 
 /**
