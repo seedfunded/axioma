@@ -282,9 +282,12 @@ export class KatexInspector {
     lissajous: { a: number; b: number; delta: number },
     rose: { n: number; d: number }
   ): void {
-    const mode = state.playground.mode;
+    const p = state.playground;
+    const isSketch = p.sketchMode !== 'off';
 
     let primaryTitle = 'Parametric Lissajous Harmonics';
+    let badgeText = p.mode.toUpperCase();
+    let badgeClass = 'is-active';
     let primaryTex = renderTex(
       `x(t) = A\\sin(${lissajous.a}t + ${lissajous.delta.toFixed(2)}),\\quad y(t) = B\\sin(${
         lissajous.b
@@ -293,20 +296,35 @@ export class KatexInspector {
     let instruction =
       'Pinch thumb & index to vary frequency a. Raise or lower your hand to change b. Blink to step phase δ.';
 
-    if (mode === 'rose') {
+    if (isSketch) {
+      const mCount = p.sketchStrokeCount;
+      primaryTitle =
+        p.sketchMode === 'multi'
+          ? 'Multi-Stroke Fourier Air-Sketch'
+          : 'Single-Stroke Fourier Air-Sketch';
+      badgeText = p.sketchPlaying ? 'FOURIER ON' : p.isDrawingStroke ? 'DRAWING' : 'READY';
+      badgeClass = p.sketchPlaying || p.isDrawingStroke ? 'is-active' : 'is-celadon';
+      primaryTex = renderTex(
+        `X_k^{(m)} = \\frac{1}{N_m}\\sum_{n=0}^{N_m-1} z_n^{(m)}\\,e^{-i\\frac{2\\pi}{N_m}kn},\\quad M=${mCount},\\; K=${p.epicycleHarmonics}`
+      );
+      instruction =
+        p.sketchMode === 'multi'
+          ? 'Pinch thumb & index to draw each stroke (letters, words, or shapes), releasing between strokes. Hold your index finger on the live ▶ START FOURIER button on the camera to run epicycles, or ■ STOP FOURIER to edit.'
+          : 'Pinch thumb & index to draw a single continuous shape in mid-air. Hold your index finger on the live ▶ START FOURIER button on the camera to reconstruct it with rotating epicycles.';
+    } else if (p.mode === 'rose') {
       primaryTitle = 'Rhodonea Polar Curve';
       primaryTex = renderTex(
         `r(\\theta) = \\cos\\!\\left(\\frac{${rose.n}}{${rose.d}}\\,\\theta\\right)`
       );
       instruction =
         'Pinch distance sets numerator n; hand height sets denominator d. Blink to shift symmetry.';
-    } else if (mode === 'epicycles') {
+    } else if (p.mode === 'epicycles') {
       primaryTitle = 'Complex Discrete Fourier Epicycles';
       primaryTex = renderTex(
-        `X_k = \\frac{1}{N}\\sum_{n=0}^{N-1} z_n\\,e^{-i\\frac{2\\pi}{N}kn},\\quad K=${state.playground.epicycleHarmonics}`
+        `X_k = \\frac{1}{N}\\sum_{n=0}^{N-1} z_n\\,e^{-i\\frac{2\\pi}{N}kn},\\quad K=${p.epicycleHarmonics}`
       );
       instruction =
-        'Pinch your index finger and thumb together to draw any closed shape in the air, then release to watch rotating circles reconstruct your stroke.';
+        'Preset complex Fourier epicycles. Toggle Single Stroke or Multi Stroke above to draw your own shapes in mid-air.';
     }
 
     container.innerHTML = `
@@ -314,7 +332,7 @@ export class KatexInspector {
         <header class="plate-card__head">
           <span class="plate-index">LAB. 01</span>
           <span class="plate-title">${primaryTitle}</span>
-          <span class="plate-status is-active">${mode.toUpperCase()}</span>
+          <span class="plate-status ${badgeClass}">${badgeText}</span>
         </header>
         <div class="tex-block">${primaryTex}</div>
         <p class="plate-caption">${instruction}</p>
@@ -323,19 +341,23 @@ export class KatexInspector {
       <section class="plate-card">
         <header class="plate-card__head">
           <span class="plate-index">LAB. 02</span>
-          <span class="plate-title">Live Gesture Couplings</span>
+          <span class="plate-title">${isSketch ? 'Spatial Sketch Telemetry' : 'Live Gesture Couplings'}</span>
         </header>
-        <div class="stat-row">
-          <div><span class="stat-label">HANDS ACTIVE</span><span class="stat-val">${
-            frame.hands.length
-          }</span></div>
-          <div><span class="stat-label">BLINK STEP</span><span class="stat-val">${
-            state.playground.blinkPhaseStep
-          }</span></div>
-          <div><span class="stat-label">DRAW STATE</span><span class="stat-val">${
-            state.playground.isDrawingStroke ? 'RECORDING' : 'LIVE'
-          }</span></div>
-        </div>
+        ${
+          isSketch
+            ? `<div class="stat-row">
+                <div><span class="stat-label">STROKES (M)</span><span class="stat-val">${p.sketchStrokeCount}</span></div>
+                <div><span class="stat-label">HARMONICS (K)</span><span class="stat-val">${p.epicycleHarmonics}</span></div>
+                <div><span class="stat-label">FOURIER</span><span class="stat-val">${
+                  p.sketchPlaying ? 'PLAYING' : p.isDrawingStroke ? 'DRAWING' : 'PAUSED'
+                }</span></div>
+              </div>`
+            : `<div class="stat-row">
+                <div><span class="stat-label">HANDS ACTIVE</span><span class="stat-val">${frame.hands.length}</span></div>
+                <div><span class="stat-label">BLINK STEP</span><span class="stat-val">${p.blinkPhaseStep}</span></div>
+                <div><span class="stat-label">MODE</span><span class="stat-val">${p.mode.toUpperCase()}</span></div>
+              </div>`
+        }
       </section>
     `;
   }

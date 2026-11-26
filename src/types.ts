@@ -146,9 +146,13 @@ export interface GeometryLayerOptions {
 }
 
 export type PlaygroundMode = 'lissajous' | 'rose' | 'epicycles';
+export type SketchMode = 'off' | 'single' | 'multi';
 
 export interface PlaygroundState {
   mode: PlaygroundMode;
+  sketchMode: SketchMode;
+  sketchPlaying: boolean;
+  sketchStrokeCount: number;
   blinkPulsesEnabled: boolean;
   epicycleHarmonics: number;
   isDrawingStroke: boolean;
