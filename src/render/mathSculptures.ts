@@ -326,10 +326,10 @@ export function drawTrefoilKnot(
 }
 
 /**
- * 5. Full-Torso Stacked Infinity Triangle Tessellation
- *    Fills the entire anatomical torso polygon (collarbone to waist, left side to right side)
- *    with edge-to-edge stacked small alternating triangles (▲ ▼), where EVERY triangle cell
- *    contains its own recursive whirling Infinity Triangle Loop spiraling inward.
+ * 5. Posture-Adaptive Full-Torso Stacked Infinity Triangle Tessellation
+ *    Uses live 4-corner bilinear UV surface mapping (TL, TR, BL, BR) + 3D shoulder
+ *    depth foreshortening (zDiff) so the entire stacked triangle tessellation shears,
+ *    tilts, twists in 3D perspective, and clings to the user's torso in any posture.
  */
 export function drawStackedInfinityTriangles(
   ctx: CanvasRenderingContext2D,
@@ -338,100 +338,150 @@ export function drawStackedInfinityTriangles(
   hL: { x: number; y: number },
   hR: { x: number; y: number },
   shoulderW: number,
-  shAngle: number,
+  shoulderZDiff: number,
+  motionEnergy: number,
   tSec: number
 ): void {
-  const shMidX = (sL.x + sR.x) * 0.5;
-  const shMidY = (sL.y + sR.y) * 0.5;
-  const hipMidX = (hL.x + hR.x) * 0.5;
-  const hipMidY = (hL.y + hR.y) * 0.5;
-  const torsoLen = Math.max(shoulderW * 1.05, Math.hypot(hipMidX - shMidX, hipMidY - shMidY));
+  const lerp2 = (a: { x: number; y: number }, b: { x: number; y: number }, t: number) => ({
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+  });
+
+  // Top edge starts cleanly below the neck facet grid (8% down from shoulder line)
+  const topLeft = lerp2(lerp2(sL, sR, 0.06), hL, 0.08);
+  const topRight = lerp2(lerp2(sR, sL, 0.06), hR, 0.08);
+  const botLeft = lerp2(hL, hR, 0.05);
+  const botRight = lerp2(hR, hL, 0.05);
+
+  const yawWarp = Math.max(-0.35, Math.min(0.35, shoulderZDiff * 1.4));
+
+  const mapUV = (uRaw: number, v: number) => {
+    const u = Math.max(-0.08, Math.min(1.08, uRaw + yawWarp * uRaw * (1 - uRaw)));
+    const ribFlare = Math.sin(v * Math.PI) * 0.04;
+    const uFlared = 0.5 + (u - 0.5) * (1 + ribFlare);
+
+    const top = lerp2(topLeft, topRight, uFlared);
+    const bot = lerp2(botLeft, botRight, uFlared);
+    return lerp2(top, bot, v);
+  };
 
   ctx.save();
-  ctx.translate(shMidX, shMidY);
-  ctx.rotate(shAngle);
-
-  const topY = shoulderW * 0.08;
-  const botY = torsoLen * 1.06;
-  const halfTopW = shoulderW * 0.44;
-  const halfMidW = shoulderW * 0.48;
-  const halfBotW = shoulderW * 0.42;
-
   ctx.beginPath();
-  ctx.moveTo(-halfTopW, topY);
-  ctx.lineTo(halfTopW, topY);
-  ctx.quadraticCurveTo(halfMidW, (topY + botY) * 0.42, halfBotW, botY);
-  ctx.lineTo(-halfBotW, botY);
-  ctx.quadraticCurveTo(-halfMidW, (topY + botY) * 0.42, -halfTopW, topY);
+  const topSteps = 10;
+  for (let i = 0; i <= topSteps; i++) {
+    const p = mapUV(i / topSteps, 0);
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+  for (let i = 1; i <= topSteps; i++) {
+    const p = mapUV(1, i / topSteps);
+    ctx.lineTo(p.x, p.y);
+  }
+  for (let i = topSteps - 1; i >= 0; i--) {
+    const p = mapUV(i / topSteps, 1);
+    ctx.lineTo(p.x, p.y);
+  }
+  for (let i = topSteps - 1; i >= 0; i--) {
+    const p = mapUV(0, i / topSteps);
+    ctx.lineTo(p.x, p.y);
+  }
   ctx.closePath();
 
-  ctx.strokeStyle = 'rgba(200, 162, 90, 0.34)';
+  ctx.strokeStyle = 'rgba(200, 162, 90, 0.36)';
   ctx.lineWidth = 0.85;
   ctx.stroke();
 
   ctx.clip();
 
-  const side = Math.max(38, shoulderW * 0.235);
-  const triH = (side * Math.sqrt(3)) / 2;
-  const cols = Math.ceil((halfMidW * 2) / (side * 0.5)) + 3;
-  const rows = Math.ceil((botY - topY) / triH) + 2;
-
-  const startX = -halfMidW - side;
-  const startY = topY - triH * 0.25;
+  const torsoH = Math.max(
+    shoulderW * 0.9,
+    Math.hypot(
+      (botLeft.x + botRight.x) * 0.5 - (topLeft.x + topRight.x) * 0.5,
+      (botLeft.y + botRight.y) * 0.5 - (topLeft.y + topRight.y) * 0.5
+    )
+  );
+  const cols = 4;
+  const du = 1 / cols;
+  const rows = Math.max(4, Math.round((torsoH / Math.max(40, shoulderW)) * cols * 1.15));
+  const dv = 1 / rows;
 
   const layers = 7;
-  const twist = 0.135;
-  const shrink = Math.sin(Math.PI / 3) / Math.sin(Math.PI / 3 + twist);
-  const circumR = side / Math.sqrt(3);
+  const baseTwist = 0.135 + Math.min(0.05, motionEnergy * 0.0012);
+  const shrink = Math.sin(Math.PI / 3) / Math.sin(Math.PI / 3 + baseTwist);
 
   ctx.lineJoin = 'miter';
 
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < cols; col++) {
-      const pointingUp = (row + col) % 2 === 0;
-      const cx = startX + col * (side * 0.5);
-      const cy = startY + row * triH + (pointingUp ? (triH * 2) / 3 : triH / 3);
+  const drawDeformedInfinityTri = (
+    A: { x: number; y: number },
+    B: { x: number; y: number },
+    C: { x: number; y: number },
+    dir: number,
+    phaseOffset: number
+  ) => {
+    const frac = Math.max(
+      0.08,
+      Math.min(0.24, 0.145 + Math.sin(tSec * 0.9 + phaseOffset) * 0.015 + (1 - shrink) * 0.12)
+    );
+    let p0 = A;
+    let p1 = B;
+    let p2 = C;
 
-      const baseOrient = pointingUp ? -Math.PI / 2 : Math.PI / 2;
-      const wavePhase = Math.sin(tSec * 0.9 + row * 0.45 + col * 0.35) * 0.04;
+    for (let l = 0; l < layers; l++) {
+      const t = l / (layers - 1);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.closePath();
 
-      let r = circumR;
-      let ang = baseOrient;
-
-      for (let l = 0; l < layers; l++) {
-        const t = l / (layers - 1);
-        ctx.beginPath();
-        for (let k = 0; k < 3; k++) {
-          const a = ang + (k * Math.PI * 2) / 3;
-          const x = cx + Math.cos(a) * r;
-          const y = cy + Math.sin(a) * r;
-          if (k === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.closePath();
-
-        if (l === 0) {
-          ctx.strokeStyle = HALO;
-          ctx.lineWidth = 1.65;
-          ctx.stroke();
-          ctx.strokeStyle = 'rgba(239, 236, 228, 0.72)';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
-        } else if (l % 2 === 0) {
-          const alpha = (0.64 - t * 0.36).toFixed(2);
-          ctx.strokeStyle = `rgba(200, 162, 90, ${alpha})`;
-          ctx.lineWidth = 0.72 - t * 0.2;
-          ctx.stroke();
-        } else {
-          const alpha = (0.56 - t * 0.34).toFixed(2);
-          ctx.strokeStyle = `rgba(239, 236, 228, ${alpha})`;
-          ctx.lineWidth = 0.65 - t * 0.2;
-          ctx.stroke();
-        }
-
-        r *= shrink;
-        ang += (pointingUp ? 1 : -1) * (twist + wavePhase * 0.25);
+      if (l === 0) {
+        ctx.strokeStyle = HALO;
+        ctx.lineWidth = 1.65;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(239, 236, 228, 0.74)';
+        ctx.lineWidth = 0.82;
+        ctx.stroke();
+      } else if (l % 2 === 0) {
+        const alpha = (0.66 - t * 0.36).toFixed(2);
+        ctx.strokeStyle = `rgba(200, 162, 90, ${alpha})`;
+        ctx.lineWidth = 0.72 - t * 0.2;
+        ctx.stroke();
+      } else {
+        const alpha = (0.58 - t * 0.34).toFixed(2);
+        ctx.strokeStyle = `rgba(239, 236, 228, ${alpha})`;
+        ctx.lineWidth = 0.65 - t * 0.2;
+        ctx.stroke();
       }
+
+      const f = dir > 0 ? frac : 1 - frac;
+      const n0 = lerp2(p0, p1, f);
+      const n1 = lerp2(p1, p2, f);
+      const n2 = lerp2(p2, p0, f);
+      p0 = n0;
+      p1 = n1;
+      p2 = n2;
+    }
+  };
+
+  for (let row = 0; row < rows; row++) {
+    const v0 = row * dv;
+    const v1 = (row + 1) * dv;
+    const stagger = (row % 2) * (du * 0.5);
+
+    for (let col = -1; col <= cols + 1; col++) {
+      const uLeft = col * du - stagger;
+      const uMid = uLeft + du * 0.5;
+      const uRight = uLeft + du;
+
+      const upA = mapUV(uMid, v0);
+      const upB = mapUV(uRight, v1);
+      const upC = mapUV(uLeft, v1);
+      drawDeformedInfinityTri(upA, upB, upC, 1, row * 0.4 + col * 0.3);
+
+      const dnA = mapUV(uMid, v0);
+      const dnB = mapUV(uMid + du, v0);
+      const dnC = mapUV(uRight, v1);
+      drawDeformedInfinityTri(dnA, dnB, dnC, -1, row * 0.4 + col * 0.3 + 1.2);
     }
   }
 
@@ -439,49 +489,87 @@ export function drawStackedInfinityTriangles(
 }
 
 /**
- * 6. Independent Low-Poly Biometric Neck Facet Grid
- *    Cleanly separated from the face (always starts below the jawline/chin gap) and
- *    covers the full neck column down to the collarbone in ANY head tilt or posture.
+ * 6. Posture-Adaptive Low-Poly Biometric Neck Facet Grid
+ *    Cleanly separated below the chin/face (zero overlap with Face Web or Golden Spiral),
+ *    following a smooth curved Bezier spine from the jaw/neck top to the sternal notch
+ *    with live 3D head-yaw perspective shift so the neck grid bends and twists organically
+ *    with every neck and posture movement.
  */
 export function drawNeckFacetGrid(
   ctx: CanvasRenderingContext2D,
-  neckStart: { x: number; y: number },
-  neckEnd: { x: number; y: number },
+  neckTop: { x: number; y: number },
+  neckBot: { x: number; y: number },
   shoulderW: number,
-  shAngle: number
+  shAngle: number,
+  headRollRad: number,
+  headYawRad: number
 ): void {
-  const neckVecX = neckEnd.x - neckStart.x;
-  const neckVecY = neckEnd.y - neckStart.y;
-  const rawLen = Math.hypot(neckVecX, neckVecY);
-  const neckLen = Math.max(shoulderW * 0.22, rawLen);
+  const vecX = neckBot.x - neckTop.x;
+  const vecY = neckBot.y - neckTop.y;
+  const rawLen = Math.hypot(vecX, vecY);
+  if (rawLen < 12) return;
 
-  const downX = rawLen > 1 ? neckVecX / rawLen : -Math.sin(shAngle);
-  const downY = rawLen > 1 ? neckVecY / rawLen : Math.cos(shAngle);
-  const rightX = downY;
-  const rightY = -downX;
+  const ctrlX = (neckTop.x + neckBot.x) * 0.5 - Math.sin(headRollRad) * rawLen * 0.14;
+  const ctrlY = (neckTop.y + neckBot.y) * 0.5;
 
-  const pt = (alongFrac: number, sideFrac: number) => ({
-    x: neckStart.x + downX * (neckLen * alongFrac) + rightX * (shoulderW * sideFrac),
-    y: neckStart.y + downY * (neckLen * alongFrac) + rightY * (shoulderW * sideFrac),
-  });
+  const evalSpine = (t: number) => {
+    const omt = 1 - t;
+    return {
+      x: omt * omt * neckTop.x + 2 * omt * t * ctrlX + t * t * neckBot.x,
+      y: omt * omt * neckTop.y + 2 * omt * t * ctrlY + t * t * neckBot.y,
+    };
+  };
+
+  const evalNormal = (t: number) => {
+    const eps = 0.02;
+    const a = evalSpine(Math.max(0, t - eps));
+    const b = evalSpine(Math.min(1, t + eps));
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l = Math.max(1e-4, Math.hypot(dx, dy));
+    const nx = dy / l;
+    const ny = -dx / l;
+    const sRx = Math.cos(shAngle);
+    const sRy = Math.sin(shAngle);
+    const blend = t * 0.45;
+    const rx = nx * (1 - blend) + sRx * blend;
+    const ry = ny * (1 - blend) + sRy * blend;
+    const rl = Math.max(1e-4, Math.hypot(rx, ry));
+    return { x: rx / rl, y: ry / rl };
+  };
+
+  const yawShift = Math.max(-0.42, Math.min(0.42, Math.sin(headYawRad) * 0.55));
+  const neckHalfWBase = shoulderW * 0.145;
+
+  const pt = (t: number, sideNorm: number) => {
+    const c = evalSpine(t);
+    const n = evalNormal(t);
+    const flare = t < 0.7 ? 1.0 + t * 0.12 : 1.08 + (t - 0.7) * 1.45;
+    const shifted = sideNorm === 0 ? yawShift * (1 - t * 0.55) : sideNorm;
+    const dist = shifted * neckHalfWBase * flare;
+    return {
+      x: c.x + n.x * dist,
+      y: c.y + n.y * dist,
+    };
+  };
 
   const v = [
-    pt(0.04, -0.145),
+    pt(0.0, -0.92),
     pt(0.0, 0.0),
-    pt(0.04, 0.145),
+    pt(0.0, 0.92),
 
-    pt(0.36, -0.15),
-    pt(0.38, 0.0),
-    pt(0.36, 0.15),
+    pt(0.35, -0.96),
+    pt(0.36, 0.0),
+    pt(0.35, 0.96),
 
-    pt(0.70, -0.17),
+    pt(0.70, -1.04),
     pt(0.72, 0.0),
-    pt(0.70, 0.17),
+    pt(0.70, 1.04),
 
-    pt(0.96, -0.24),
-    pt(1.0, -0.10),
-    pt(1.0, 0.10),
-    pt(0.96, 0.24),
+    pt(1.0, -1.35),
+    pt(1.0, -0.52),
+    pt(1.0, 0.52),
+    pt(1.0, 1.35),
   ];
 
   const edges: [number, number][] = [

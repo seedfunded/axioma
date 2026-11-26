@@ -260,9 +260,14 @@ export class GeometryLayerRenderer {
       };
     }
 
-    // Separate neck grid cleanly from the face by starting 14% below headBase -> shMid
-    const neckStart = lerpPt(headBase, shMid, 0.14);
-    const neckEnd = lerpPt(headBase, shMid, 0.98);
+    // Separate neck grid cleanly BELOW the face/chin (24% down from headBase -> shMid)
+    // and end cleanly right above the torso tessellation (96% down)
+    const neckStart = lerpPt(headBase, shMid, 0.24);
+    const neckEnd = lerpPt(headBase, shMid, 0.96);
+
+    const headRollRad = frame.face.detected ? (frame.face.rollDeg * Math.PI) / 180 : shAngle;
+    const headYawRad = frame.face.detected ? (frame.face.yawDeg * Math.PI) / 180 : 0;
+    const shoulderZDiff = (lm[12]?.z ?? 0) - (lm[11]?.z ?? 0);
 
     // 0. Delicate structural alignment chords for arms only
     ctx.save();
@@ -278,12 +283,21 @@ export class GeometryLayerRenderer {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 1. NECK (Independent & Separated from Face) — Clean Low-Poly Biometric Facet Grid
-    drawNeckFacetGrid(ctx, neckStart, neckEnd, shoulderW, shAngle);
+    // 1. NECK (Strictly Under Face & Curved with Posture/Yaw) — Biometric Neck Facet Grid
+    drawNeckFacetGrid(ctx, neckStart, neckEnd, shoulderW, shAngle, headRollRad, headYawRad);
 
-    // 2. FULL CHEST TO LOWER UPPER BODY — Stacked Small Infinity Triangle Tessellation
-    //    Covers the entire torso from collarbone to waist in any pose
-    drawStackedInfinityTriangles(ctx, sL, sR, estHL, estHR, shoulderW, shAngle, tSec);
+    // 2. FULL CHEST TO LOWER UPPER BODY — Posture-Adaptive Bilinear Stacked Infinity Triangles
+    drawStackedInfinityTriangles(
+      ctx,
+      sL,
+      sR,
+      estHL,
+      estHR,
+      shoulderW,
+      shoulderZDiff,
+      frame.motion.kineticEnergy,
+      tSec
+    );
 
     // 3. Upper Arms (Shoulder -> Elbow) — Two Bone-Aligned Continuous Square Spirals per arm
     const drawUpperArmSpirals = (sh: Vec2, el: Vec2 | null, dir: number) => {
