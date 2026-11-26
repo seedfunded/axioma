@@ -183,9 +183,10 @@ export class GeometryLayerRenderer {
   }
 
   /**
-   * Seamless geodesic spider-web spanning from the lower jawline/chin down the neck
-   * and fanning out across the trapezius, collarbone, and upper chest — matching the
-   * exact architectural craft of the Biometric Face Web.
+   * Authentic Natural Orb-Weaver Spider Web draped across the neck, collarbone,
+   * and upper chest: 24 fine radial silk spokes + 14 tightly spaced inward-sagging
+   * catenary capture spirals anchored to the sternal notch. Completely distinct
+   * from the Equations tab wireframe mesh.
    */
   private drawNeckCollarSpiderWeb(
     ctx: CanvasRenderingContext2D,
@@ -209,137 +210,122 @@ export class GeometryLayerRenderer {
     const shMid: Vec2 = { x: (sL.x + sR.x) * 0.5, y: (sL.y + sR.y) * 0.5 };
     const shAngle = Math.atan2(sR.y - sL.y, sR.x - sL.x);
 
-    // Orthogonal right (along shoulders) and down (into torso) unit vectors
-    const rightX = Math.cos(shAngle);
-    const rightY = Math.sin(shAngle);
     const downX = -Math.sin(shAngle);
     const downY = Math.cos(shAngle);
 
-    const pts: [number, number][] = [];
-
-    // 1. Top row: stitch directly to lower jawline landmarks of Face Web when available
-    let chinPt: Vec2;
-    const faceLm = frame.face.landmarks;
-    const jawIndices = [136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365];
-    if (frame.face.detected && faceLm.length > 400) {
-      for (const idx of jawIndices) {
-        const p = faceLm[idx];
-        if (p) pts.push([this.projX(p.x, vp), this.projY(p.y, vp)]);
-      }
-      chinPt = { x: this.projX(faceLm[152].x, vp), y: this.projY(faceLm[152].y, vp) };
-    } else {
-      chinPt = {
-        x: shMid.x - downX * shoulderW * 0.28,
-        y: shMid.y - downY * shoulderW * 0.28,
-      };
-      for (let i = -3; i <= 3; i++) {
-        const u = i / 3;
-        pts.push([
-          chinPt.x + rightX * u * shoulderW * 0.16 - downX * Math.abs(u) * shoulderW * 0.04,
-          chinPt.y + rightY * u * shoulderW * 0.16 - downY * Math.abs(u) * shoulderW * 0.04,
-        ]);
-      }
+    // Find chin height so the upper silk arc reaches gracefully up the neck to the jawline
+    let neckUpDist = shoulderW * 0.25;
+    if (frame.face.detected && frame.face.landmarks[152]) {
+      const chinX = this.projX(frame.face.landmarks[152].x, vp);
+      const chinY = this.projY(frame.face.landmarks[152].y, vp);
+      const d = Math.hypot(chinX - shMid.x, chinY - shMid.y);
+      neckUpDist = Math.max(shoulderW * 0.16, Math.min(shoulderW * 0.36, d));
     }
 
-    // Sternal notch sits slightly below shoulder midpoint
-    const sternalNotch: Vec2 = {
-      x: shMid.x + downX * shoulderW * 0.06,
-      y: shMid.y + downY * shoulderW * 0.06,
+    // Hub sits cleanly at the sternal notch / base of the neck
+    const hubX = shMid.x + downX * shoulderW * 0.05;
+    const hubY = shMid.y + downY * shoulderW * 0.05;
+
+    // Anatomical envelope radii: wide across collarbones, tailored up the neck & above chest sculpture
+    const rx = shoulderW * 0.42;
+    const ryUp = neckUpDist * 0.94;
+    const ryDown = shoulderW * 0.24;
+
+    const spokes = 24;
+    const rings = 14; // Closely spaced silk rings for a rich, refined natural orb-web look
+
+    const spokeRadius = (angle: number): number => {
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      // Smoothly blend vertical radius (up toward chin vs down toward upper chest)
+      const ry = sinA < 0 ? ryUp : ryDown;
+      // Slight organic pinch at neck sides (upper quadrants) so web hugs neck & flares over collarbones
+      const neckPinch = sinA < -0.25 ? 0.62 + 0.38 * (1 - Math.abs(sinA)) : 1.0;
+      const effRx = rx * neckPinch;
+      return (effRx * ry) / Math.hypot(ry * cosA, effRx * sinA);
     };
 
-    const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => ({
-      x: a.x + (b.x - a.x) * t,
-      y: a.y + (b.y - a.y) * t,
-    });
-
-    // 2. Two curved anatomical neck rings (t = 0.35 and t = 0.68 between chin & sternal notch)
-    const neckSpecs = [
-      { t: 0.34, halfW: shoulderW * 0.155, count: 5, dip: shoulderW * 0.02 },
-      { t: 0.68, halfW: shoulderW * 0.195, count: 7, dip: shoulderW * 0.035 },
-    ];
-    for (const ring of neckSpecs) {
-      const c = lerpPt(chinPt, sternalNotch, ring.t);
-      for (let i = 0; i < ring.count; i++) {
-        const u = (i / (ring.count - 1)) * 2 - 1; // -1..1
-        const curveDip = (1 - u * u) * ring.dip;
-        pts.push([
-          c.x + rightX * u * ring.halfW + downX * curveDip,
-          c.y + rightY * u * ring.halfW + downY * curveDip,
-        ]);
-      }
-    }
-
-    // 3. Clavicle & upper-chest yoke rings fanning cleanly across below-neck collar region
-    const collarSpecs = [
-      { drop: shoulderW * 0.03, halfW: shoulderW * 0.34, count: 9, arch: shoulderW * 0.06 },
-      { drop: shoulderW * 0.13, halfW: shoulderW * 0.39, count: 9, arch: shoulderW * 0.075 },
-      { drop: shoulderW * 0.22, halfW: shoulderW * 0.31, count: 7, arch: shoulderW * 0.055 },
-    ];
-    for (const row of collarSpecs) {
-      const baseX = shMid.x + downX * row.drop;
-      const baseY = shMid.y + downY * row.drop;
-      for (let i = 0; i < row.count; i++) {
-        const u = (i / (row.count - 1)) * 2 - 1;
-        const droop = (1 - u * u) * row.arch;
-        pts.push([
-          baseX + rightX * u * row.halfW + downX * droop,
-          baseY + rightY * u * row.halfW + downY * droop,
-        ]);
-      }
-    }
-
-    if (pts.length < 10) return;
-
-    const maxEdge = shoulderW * 0.25;
-    const delaunay = Delaunay.from(pts);
-    const { triangles } = delaunay;
-
     ctx.save();
+    ctx.translate(hubX, hubY);
+    ctx.rotate(shAngle);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    // 1. Radial structural anchor spokes
     ctx.beginPath();
-    for (let i = 0; i < triangles.length; i += 3) {
-      const a = pts[triangles[i]];
-      const b = pts[triangles[i + 1]];
-      const c = pts[triangles[i + 2]];
-      if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= maxEdge) {
-        ctx.moveTo(a[0], a[1]);
-        ctx.lineTo(b[0], b[1]);
+    for (let s = 0; s < spokes; s++) {
+      const a = (s / spokes) * Math.PI * 2;
+      const rMax = spokeRadius(a);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * rMax, Math.sin(a) * rMax);
+    }
+    ctx.strokeStyle = OBSIDIAN_HALO;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(200, 162, 90, 0.56)';
+    ctx.lineWidth = 0.72;
+    ctx.stroke();
+
+    // 2. Closely spaced logarithmic/catenary capture spiral threads (inward-bowing scalloped silk!)
+    for (let k = 1; k <= rings; k++) {
+      // Gentle nonlinear spacing: tighter near the hub, smoothly opening outward
+      const t = Math.pow(k / rings, 1.08);
+      const isAccentRing = k % 4 === 0 || k === rings;
+
+      ctx.beginPath();
+      for (let s = 0; s < spokes; s++) {
+        const a0 = (s / spokes) * Math.PI * 2;
+        const a1 = ((s + 1) / spokes) * Math.PI * 2;
+        const aMid = (a0 + a1) * 0.5;
+
+        const r0 = spokeRadius(a0) * t;
+        const r1 = spokeRadius(a1) * t;
+        // Authentic inward-sagging catenary scallop between adjacent spokes
+        const sagFactor = 0.89 - 0.03 * t;
+        const rMid = spokeRadius(aMid) * t * sagFactor;
+
+        const x0 = Math.cos(a0) * r0;
+        const y0 = Math.sin(a0) * r0;
+        const cx = Math.cos(aMid) * rMid;
+        const cy = Math.sin(aMid) * rMid;
+        const x1 = Math.cos(a1) * r1;
+        const y1 = Math.sin(a1) * r1;
+
+        if (s === 0) ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(cx, cy, x1, y1);
       }
-      if (Math.hypot(b[0] - c[0], b[1] - c[1]) <= maxEdge) {
-        ctx.moveTo(b[0], b[1]);
-        ctx.lineTo(c[0], c[1]);
-      }
-      if (Math.hypot(c[0] - a[0], c[1] - a[1]) <= maxEdge) {
-        ctx.moveTo(c[0], c[1]);
-        ctx.lineTo(a[0], a[1]);
+      ctx.closePath();
+
+      if (isAccentRing) {
+        ctx.strokeStyle = OBSIDIAN_HALO;
+        ctx.lineWidth = 1.75;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(200, 162, 90, 0.72)';
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+      } else {
+        const alpha = (0.34 + 0.28 * (1 - t * 0.45)).toFixed(2);
+        ctx.strokeStyle = `rgba(239, 236, 228, ${alpha})`;
+        ctx.lineWidth = 0.62;
+        ctx.stroke();
       }
     }
 
-    // Exact same two-tier spider-web drafting finish as the Face Web
-    ctx.strokeStyle = OBSIDIAN_HALO;
-    ctx.lineWidth = 1.85;
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(239, 236, 228, 0.44)';
-    ctx.lineWidth = 0.78;
-    ctx.stroke();
-
-    // Subtle warm ochre central throat-to-sternum meridian continuing from Face Web
-    ctx.strokeStyle = 'rgba(200, 162, 90, 0.62)';
-    ctx.lineWidth = 0.95;
-    ctx.beginPath();
-    ctx.moveTo(chinPt.x, chinPt.y);
-    ctx.lineTo(sternalNotch.x + downX * shoulderW * 0.19, sternalNotch.y + downY * shoulderW * 0.19);
-    ctx.stroke();
-
-    // Glowing micro-nodes at spider-web intersections
-    ctx.fillStyle = IVORY;
-    for (const [px, py] of pts) {
+    // 3. Delicate dewdrop anchor beads at outer perimeter tips + central hub jewel
+    ctx.fillStyle = 'rgba(239, 236, 228, 0.82)';
+    for (let s = 0; s < spokes; s += 2) {
+      const a = (s / spokes) * Math.PI * 2;
+      const rMax = spokeRadius(a);
       ctx.beginPath();
-      ctx.arc(px, py, 1.3, 0, Math.PI * 2);
+      ctx.arc(Math.cos(a) * rMax, Math.sin(a) * rMax, 1.35, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    ctx.fillStyle = OCHRE;
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
   }
 
