@@ -10,10 +10,11 @@ import { PHI } from '../math/metrics';
 import {
   drawAlignedMobiusStrip,
   drawContinuousSquareSpiral,
-  drawNeckSpiderWebNeckerchief,
+  drawDetachedNeckConstellation,
   drawStackedInfinityTriangles,
   drawTrefoilKnot,
 } from './mathSculptures';
+import { AlignmentEngine } from '../vision/alignmentEngine';
 
 const IVORY = '#EFECE4';
 const CARMINE = '#D94E2A';
@@ -44,6 +45,7 @@ interface ConstellationNode {
 
 export class GeometryLayerRenderer {
   private trails: TrailPoint[][] = [[], []];
+  private readonly alignment = new AlignmentEngine();
   private maskBuffer: HTMLCanvasElement;
   private maskBufCtx: CanvasRenderingContext2D;
 
@@ -198,74 +200,16 @@ export class GeometryLayerRenderer {
     frame: TelemetryFrame,
     tSec: number
   ): void {
-    if (!frame.pose.detected || frame.pose.landmarks.length < 25) return;
-    const lm = frame.pose.landmarks;
-    const ok = (i: number): Vec2 | null => {
-      const p = lm[i];
-      if (!p || p.x < -0.25 || p.x > 1.25 || p.y < -0.25 || p.y > 1.35) return null;
-      return { x: this.projX(p.x, vp), y: this.projY(p.y, vp) };
-    };
-    const inViewport = (i: number): Vec2 | null => {
-      const p = lm[i];
-      if (!p || p.x < 0.02 || p.x > 0.98 || p.y < 0.02 || p.y > 0.96) return null;
-      return { x: this.projX(p.x, vp), y: this.projY(p.y, vp) };
-    };
+    const rig = this.alignment.solve(frame, vp);
+    if (!rig) return;
 
-    const sL = ok(11);
-    const sR = ok(12);
-    const eL = ok(13);
-    const eR = ok(14);
-    const wL = ok(15);
-    const wR = ok(16);
-    // Only use hip landmarks if BOTH are genuinely inside the webcam frame (prevents off-screen drift!)
-    const visHL = inViewport(23);
-    const visHR = inViewport(24);
-    if (!sL || !sR) return;
-
-    const shoulderW = Math.max(64, Math.hypot(sR.x - sL.x, sR.y - sL.y));
-    const shMid: Vec2 = { x: (sL.x + sR.x) * 0.5, y: (sL.y + sR.y) * 0.5 };
-    const shAngle = Math.atan2(sR.y - sL.y, sR.x - sL.x);
-    const downX = -Math.sin(shAngle);
-    const downY = Math.cos(shAngle);
-
+    const { sL, sR, eL, eR, wL, wR, visHL, visHR, shoulderW, shAngle, shoulderZDiff } = rig;
     const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => ({
       x: a.x + (b.x - a.x) * t,
       y: a.y + (b.y - a.y) * t,
     });
 
-    // Head base for independent neck span (works even when head tilts back)
-    const pEarL = ok(7);
-    const pEarR = ok(8);
-    const pMouthL = ok(9);
-    const pMouthR = ok(10);
-
-    let headBase: Vec2;
-    if (frame.face.detected && frame.face.landmarks[152]) {
-      headBase = {
-        x: this.projX(frame.face.landmarks[152].x, vp),
-        y: this.projY(frame.face.landmarks[152].y, vp),
-      };
-    } else if (pMouthL && pMouthR) {
-      headBase = { x: (pMouthL.x + pMouthR.x) * 0.5, y: (pMouthL.y + pMouthR.y) * 0.5 };
-    } else if (pEarL && pEarR) {
-      headBase = {
-        x: (pEarL.x + pEarR.x) * 0.5 + downX * shoulderW * 0.14,
-        y: (pEarL.y + pEarR.y) * 0.5 + downY * shoulderW * 0.14,
-      };
-    } else {
-      headBase = {
-        x: shMid.x - downX * shoulderW * 0.34,
-        y: shMid.y - downY * shoulderW * 0.34,
-      };
-    }
-
-    const neckStart = lerpPt(headBase, shMid, 0.22);
-    const neckEnd = lerpPt(headBase, shMid, 0.98);
-    const headRollRad = frame.face.detected ? (frame.face.rollDeg * Math.PI) / 180 : shAngle;
-    const headYawRad = frame.face.detected ? (frame.face.yawDeg * Math.PI) / 180 : 0;
-    const shoulderZDiff = (lm[12]?.z ?? 0) - (lm[11]?.z ?? 0);
-
-    // ── PASS 1: Pixel-Masked Neck Hyperbolic Filigree + Full-Torso Stacked Infinity Triangles ─
+    // ── PASS 1: Pixel-Masked Full-Torso Stacked Infinity Triangles ──────────────────────────
     const logicalW = Math.max(1, Math.round(ctx.canvas.getBoundingClientRect().width));
     const logicalH = Math.max(1, Math.round(ctx.canvas.getBoundingClientRect().height));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -283,17 +227,6 @@ export class GeometryLayerRenderer {
     bctx.clearRect(0, 0, bufW, bufH);
     bctx.scale(dpr, dpr);
 
-    // Draw neckerchief-clipped natural Spider Web & full-torso Stacked Infinity Triangles onto offscreen buffer
-    drawNeckSpiderWebNeckerchief(
-      bctx,
-      neckStart,
-      neckEnd,
-      shoulderW,
-      shAngle,
-      headRollRad,
-      headYawRad
-    );
-
     drawStackedInfinityTriangles(
       bctx,
       sL,
@@ -308,7 +241,6 @@ export class GeometryLayerRenderer {
       !!frame.bodyMask
     );
 
-    // Clip BOTH patterns pixel-perfectly to the live MediaPipe Selfie Segmentation body silhouette!
     if (frame.bodyMask) {
       bctx.globalCompositeOperation = 'destination-in';
       bctx.drawImage(frame.bodyMask, vp.dx, vp.dy, vp.drawW, vp.drawH);
@@ -316,8 +248,18 @@ export class GeometryLayerRenderer {
     }
     bctx.restore();
 
-    // Composite the pixel-masked neck & torso geometry onto the main canvas
     ctx.drawImage(this.maskBuffer, 0, 0, logicalW, logicalH);
+
+    // ── PASS 2: Detached Biometric Neck Constellation (measured live to real neck edges!) ───
+    drawDetachedNeckConstellation(
+      ctx,
+      rig.neckTop,
+      rig.neckBot,
+      rig.neckHalfW,
+      rig.shAngle,
+      rig.headRollRad,
+      rig.headYawRad
+    );
 
     // ── PASS 2: Pose-Locked Arm Sculptures (Spirals + Trefoil Knots + Forearm Möbius) ───────
     ctx.save();

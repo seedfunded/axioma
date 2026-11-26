@@ -474,17 +474,20 @@ export function drawStackedInfinityTriangles(
 }
 
 /**
- * 6. Neckerchief-Shaped Natural Orb-Weaver Spider Web
- *    Wraps snugly around the neck column like a silk neckerchief (strictly separated
- *    below the chin/face with zero face connection, draping into a soft V-collar over
- *    the sternal notch), bends along the curved Bezier neck spine with 3D yaw shift,
- *    and is pixel-clipped to the live BodyMaskEngine neck silhouette.
+ * 6. Detached Neck Biometric HUD Constellation
+ *    Exact 8-node symmetric diamond-hourglass biometric topology modeled directly
+ *    from the user's reference portrait:
+ *    - Cleanly detached below the chin (zero connection to the face)
+ *    - Upper-left & upper-right neck anchors -> central throat hub (with delicate upper stem)
+ *      -> mid-neck muscle edges -> lower sternal center -> twin bottom clavicle tips
+ *    - Auto-adjusted in real time to live neck width (BodyMaskEngine), curved Bezier
+ *      neck spine, head roll, and 3D head yaw.
  */
-export function drawNeckSpiderWebNeckerchief(
+export function drawDetachedNeckConstellation(
   ctx: CanvasRenderingContext2D,
   neckTop: { x: number; y: number },
   neckBot: { x: number; y: number },
-  shoulderW: number,
+  neckHalfW: number,
   shAngle: number,
   headRollRad: number,
   headYawRad: number
@@ -492,9 +495,9 @@ export function drawNeckSpiderWebNeckerchief(
   const dx = neckBot.x - neckTop.x;
   const dy = neckBot.y - neckTop.y;
   const neckLen = Math.hypot(dx, dy);
-  if (neckLen < 14) return;
+  if (neckLen < 16) return;
 
-  const ctrlX = (neckTop.x + neckBot.x) * 0.5 - Math.sin(headRollRad) * neckLen * 0.14;
+  const ctrlX = (neckTop.x + neckBot.x) * 0.5 - Math.sin(headRollRad) * neckLen * 0.12;
   const ctrlY = (neckTop.y + neckBot.y) * 0.5;
 
   const evalSpine = (t: number) => {
@@ -524,122 +527,98 @@ export function drawNeckSpiderWebNeckerchief(
   };
 
   const yawShift = Math.max(-0.36, Math.min(0.36, Math.sin(headYawRad) * 0.48));
-  const baseHalfW = shoulderW * 0.22;
 
-  const neckPt = (u: number, v: number) => {
+  const pt = (v: number, uNorm: number) => {
     const c = evalSpine(v);
     const r = evalRight(v);
-    const flare = 0.72 + Math.pow(v, 1.25) * 0.78;
-    const uCyl = Math.sin(u * Math.PI * 0.48) + yawShift * (1 - u * u) * (1 - v * 0.45);
+    const u = uNorm === 0 ? yawShift * (1 - v * 0.5) : uNorm;
     return {
-      x: c.x + r.x * (uCyl * baseHalfW * flare),
-      y: c.y + r.y * (uCyl * baseHalfW * flare),
+      x: c.x + r.x * (u * neckHalfW),
+      y: c.y + r.y * (u * neckHalfW),
     };
   };
 
-  // Neckerchief clipping silhouette (strictly below chin, dipping into soft V-drape at sternum)
+  // Exact 8-node biometric neck constellation matching the reference portrait
+  const n0 = pt(0.06, -0.92); // Upper-left neck edge
+  const n1 = pt(0.06, 0.92);  // Upper-right neck edge
+  const n2 = pt(0.34, 0.0);   // Center throat hub
+  const n3 = pt(0.62, -0.78); // Mid-lower left neck
+  const n4 = pt(0.62, 0.78);  // Mid-lower right neck
+  const n5 = pt(0.84, 0.0);   // Lower sternal center
+  const n6 = pt(1.0, -0.46);  // Bottom-left collarbone tip
+  const n7 = pt(1.0, 0.46);   // Bottom-right collarbone tip
+
+  const stemTop = pt(0.08, 0.0);
+  const sideL = pt(0.34, -1.04);
+  const sideR = pt(0.34, 1.04);
+
+  const nodes = [n0, n1, n2, n3, n4, n5, n6, n7];
+  const edges: [{ x: number; y: number }, { x: number; y: number }][] = [
+    [n0, n2],
+    [n1, n2],
+    [n2, n5],
+    [n0, n3],
+    [n1, n4],
+    [n2, n3],
+    [n2, n4],
+    [n3, n5],
+    [n4, n5],
+    [n3, n6],
+    [n4, n7],
+    [n5, n6],
+    [n5, n7],
+  ];
+
   ctx.save();
-  ctx.beginPath();
-  const edgeSteps = 18;
-  for (let i = 0; i <= edgeSteps; i++) {
-    const u = -1 + (2 * i) / edgeSteps;
-    const vTop = 0.06 + (1 - u * u) * 0.06;
-    const p = neckPt(u, vTop);
-    if (i === 0) ctx.moveTo(p.x, p.y);
-    else ctx.lineTo(p.x, p.y);
-  }
-  for (let i = 1; i <= 10; i++) {
-    const v = 0.06 + (i / 10) * 0.84;
-    const p = neckPt(1, v);
-    ctx.lineTo(p.x, p.y);
-  }
-  for (let i = edgeSteps; i >= 0; i--) {
-    const u = -1 + (2 * i) / edgeSteps;
-    const vBot = 0.84 + Math.pow(1 - Math.abs(u), 1.35) * 0.26;
-    const p = neckPt(u, Math.min(1.12, vBot));
-    ctx.lineTo(p.x, p.y);
-  }
-  for (let i = 9; i >= 0; i--) {
-    const v = 0.06 + (i / 10) * 0.84;
-    const p = neckPt(-1, v);
-    ctx.lineTo(p.x, p.y);
-  }
-  ctx.closePath();
-
-  ctx.strokeStyle = 'rgba(200, 162, 90, 0.52)';
-  ctx.lineWidth = 0.85;
-  ctx.stroke();
-
-  ctx.clip();
-
-  // Natural Orb-Weaver Spider Web mapped onto the curved neckerchief surface
-  const hubU = yawShift * 0.35;
-  const hubV = 0.56;
-  const spokes = 22;
-  const rings = 13;
-
-  const webPt = (angle: number, radiusNorm: number) => {
-    const u = hubU + Math.cos(angle) * radiusNorm * 1.18;
-    const v = hubV + Math.sin(angle) * radiusNorm * 0.66;
-    return neckPt(Math.max(-1.15, Math.min(1.15, u)), Math.max(0.02, Math.min(1.15, v)));
-  };
-
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const hubScreen = neckPt(hubU, hubV);
+  // Delicate detached upper stem & outer trapezius anchor hints
+  ctx.strokeStyle = 'rgba(239, 236, 228, 0.34)';
+  ctx.lineWidth = 0.85;
   ctx.beginPath();
-  for (let s = 0; s < spokes; s++) {
-    const a = (s / spokes) * Math.PI * 2;
-    const outer = webPt(a, 1.05);
-    ctx.moveTo(hubScreen.x, hubScreen.y);
-    ctx.lineTo(outer.x, outer.y);
+  ctx.moveTo(stemTop.x, stemTop.y); ctx.lineTo(n2.x, n2.y);
+  ctx.moveTo(n0.x, n0.y); ctx.lineTo(sideL.x, sideL.y);
+  ctx.moveTo(n1.x, n1.y); ctx.lineTo(sideR.x, sideR.y);
+  ctx.stroke();
+
+  // Primary luminous biometric constellation lines
+  ctx.beginPath();
+  for (const [a, b] of edges) {
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
   }
   ctx.strokeStyle = HALO;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(200, 162, 90, 0.58)';
-  ctx.lineWidth = 0.72;
+  ctx.lineWidth = 2.4;
   ctx.stroke();
 
-  for (let k = 1; k <= rings; k++) {
-    const t = Math.pow(k / rings, 1.06);
-    const isAccent = k % 4 === 0 || k === rings;
+  ctx.strokeStyle = 'rgba(239, 236, 228, 0.90)';
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
 
+  // Luminous circular biometric nodes with soft atmospheric glow
+  for (const node of nodes) {
+    const glow = ctx.createRadialGradient(node.x, node.y, 1, node.x, node.y, 8.5);
+    glow.addColorStop(0, 'rgba(239, 236, 228, 0.55)');
+    glow.addColorStop(0.5, 'rgba(92, 155, 138, 0.22)');
+    glow.addColorStop(1, 'rgba(92, 155, 138, 0)');
+    ctx.fillStyle = glow;
     ctx.beginPath();
-    for (let s = 0; s < spokes; s++) {
-      const a0 = (s / spokes) * Math.PI * 2;
-      const a1 = ((s + 1) / spokes) * Math.PI * 2;
-      const aMid = (a0 + a1) * 0.5;
+    ctx.arc(node.x, node.y, 8.5, 0, Math.PI * 2);
+    ctx.fill();
 
-      const p0 = webPt(a0, t);
-      const p1 = webPt(a1, t);
-      const pCtrl = webPt(aMid, t * (0.89 - 0.03 * t));
-
-      if (s === 0) ctx.moveTo(p0.x, p0.y);
-      ctx.quadraticCurveTo(pCtrl.x, pCtrl.y, p1.x, p1.y);
-    }
-    ctx.closePath();
-
-    if (isAccent) {
-      ctx.strokeStyle = HALO;
-      ctx.lineWidth = 1.65;
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(200, 162, 90, 0.74)';
-      ctx.lineWidth = 0.82;
-      ctx.stroke();
-    } else {
-      const alpha = (0.36 + 0.30 * (1 - t * 0.42)).toFixed(2);
-      ctx.strokeStyle = `rgba(239, 236, 228, ${alpha})`;
-      ctx.lineWidth = 0.62;
-      ctx.stroke();
-    }
+    ctx.fillStyle = IVORY;
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, 3.0, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  ctx.fillStyle = OCHRE;
-  ctx.beginPath();
-  ctx.arc(hubScreen.x, hubScreen.y, 2.0, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.fillStyle = 'rgba(239, 236, 228, 0.45)';
+  for (const s of [sideL, sideR]) {
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.restore();
 }
