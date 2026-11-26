@@ -1,4 +1,5 @@
-import type { AppState, TelemetryFrame, Vec2 } from '../types';
+import { Delaunay } from 'd3-delaunay';
+import type { AppState, TelemetryFrame, Vec2, Vec3 } from '../types';
 import type { EpicycleTerm } from '../math/fourier';
 
 const WALL = '#F3F3F1';
@@ -20,10 +21,8 @@ export interface LiveSketchTelemetry {
 /**
  * Pure Swiss-gallery 60 FPS live mathematical figures for the sidebar:
  * 1. Equations -> Live 6-point Ocular Aperture Polygon + rolling EAR(t) oscilloscope.
- * 2. Playground (Lissajous) -> Live orthogonal sin(at+δ) & sin(bt) harmonic phase-space generator.
- * 3. Playground (Rhodonea Rose) -> Live polar r(θ)=cos(n/d·θ) sweep + Cartesian zero-crossing wave.
- * 4. Playground (Single Stroke) -> Live complex-plane phasor sum + discrete |X_k| stem spectrum.
- * 5. Playground (Multi Stroke) -> Live unit-square multi-stroke blueprint + 2×3 rotating harmonic phasor wheels.
+ * 2. Geometry -> Live 3D Spatial Twin (true 3D Face + Pose + Hands reconstruction).
+ * 3. Playground (Lissajous / Rhodonea / Single Stroke / Multi Stroke) -> 4 distinct live figures.
  */
 export class SidebarMathVisuals {
   public readonly earCanvas: HTMLCanvasElement;
@@ -83,7 +82,6 @@ export class SidebarMathVisuals {
     rose: { n: number; d: number },
     sketch: LiveSketchTelemetry
   ): void {
-    // Continuously sample EAR(t) at ~30 Hz whenever face is tracked
     if (frame.timestamp - this.lastEarPushMs >= 32) {
       this.lastEarPushMs = frame.timestamp;
       this.earHistory.push({
@@ -98,7 +96,7 @@ export class SidebarMathVisuals {
     if (state.activeTab === 'equations' && this.earCanvas.isConnected) {
       this.drawOcularApertureAndScope(frame);
     } else if (state.activeTab === 'geometry' && this.geometryCanvas.isConnected) {
-      this.drawPhyllotaxisParastichySpecimen(frame);
+      this.drawLive3DSpatialTwin(frame);
     } else if (state.activeTab === 'playground' && this.playgroundCanvas.isConnected) {
       if (state.playground.sketchMode === 'single') {
         this.drawSingleStrokeSpectrum(frame.timestamp, sketch);
@@ -261,241 +259,355 @@ export class SidebarMathVisuals {
     }
   }
 
-  // Exact precomputed 3D Golden Icosahedron & Dual Dodecahedron geometry (100% Euclidean exact)
-  private readonly icoVerts: [number, number, number][] = (() => {
-    const phi = (1 + Math.sqrt(5)) / 2;
-    const raw: [number, number, number][] = [
-      [0, 1, phi], [0, -1, phi], [0, 1, -phi], [0, -1, -phi],
-      [1, phi, 0], [-1, phi, 0], [1, -phi, 0], [-1, -phi, 0],
-      [phi, 0, 1], [-phi, 0, 1], [phi, 0, -1], [-phi, 0, -1],
-    ];
-    const inv = 1 / Math.hypot(1, phi);
-    return raw.map(([x, y, z]) => [x * inv, y * inv, z * inv]);
-  })();
-
-  private readonly icoEdges: [number, number][] = (() => {
-    const edges: [number, number][] = [];
-    const phi = (1 + Math.sqrt(5)) / 2;
-    const edgeLen = 2 / Math.hypot(1, phi);
-    for (let i = 0; i < this.icoVerts.length; i++) {
-      for (let j = i + 1; j < this.icoVerts.length; j++) {
-        const a = this.icoVerts[i];
-        const b = this.icoVerts[j];
-        const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-        if (Math.abs(d - edgeLen) < 0.05) edges.push([i, j]);
-      }
-    }
-    return edges;
-  })();
-
-  private readonly dualDodeca: {
-    verts: [number, number, number][];
-    edges: [number, number][];
-  } = (() => {
-    // 20 exact faces of the icosahedron -> 20 exact dual dodecahedron vertices
-    const edgeSet = new Set(this.icoEdges.map(([a, b]) => `${a}-${b}`));
-    const hasEdge = (u: number, v: number) =>
-      edgeSet.has(u < v ? `${u}-${v}` : `${v}-${u}`);
-
-    const faces: [number, number, number][] = [];
-    const verts: [number, number, number][] = [];
-    const n = this.icoVerts.length;
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
-        if (!hasEdge(i, j)) continue;
-        for (let k = j + 1; k < n; k++) {
-          if (hasEdge(i, k) && hasEdge(j, k)) {
-            faces.push([i, j, k]);
-            const a = this.icoVerts[i];
-            const b = this.icoVerts[j];
-            const c = this.icoVerts[k];
-            const mx = (a[0] + b[0] + c[0]) / 3;
-            const my = (a[1] + b[1] + c[1]) / 3;
-            const mz = (a[2] + b[2] + c[2]) / 3;
-            const len = Math.hypot(mx, my, mz);
-            verts.push([mx / len, my / len, mz / len]);
-          }
-        }
-      }
-    }
-
-    // Two dual vertices share an edge iff their icosahedron faces share 2 vertices
-    const edges: [number, number][] = [];
-    for (let a = 0; a < faces.length; a++) {
-      for (let b = a + 1; b < faces.length; b++) {
-        let shared = 0;
-        for (const v of faces[a]) {
-          if (faces[b].includes(v)) shared++;
-        }
-        if (shared === 2) edges.push([a, b]);
-      }
-    }
-    return { verts, edges };
-  })();
-
-  private smoothPitch = 0;
-  private smoothYaw = 0;
-  private smoothRoll = 0;
+  // Sculptural 74-vertex 3D biometric face subset + canonical hand bone topology
+  private readonly twinFaceIndices = [
+    10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379,
+    378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127,
+    162, 21, 54, 103, 67, 109, 33, 133, 159, 145, 160, 158, 362, 263, 386, 374,
+    385, 387, 1, 4, 6, 168, 197, 195, 5, 98, 327, 61, 291, 13, 14, 78, 308,
+    70, 105, 107, 336, 296, 300, 50, 280, 205, 425, 199,
+  ];
+  private readonly handBones: [number, number][] = [
+    [0, 1], [1, 2], [2, 3], [3, 4],
+    [0, 5], [5, 6], [6, 7], [7, 8],
+    [5, 9], [9, 10], [10, 11], [11, 12],
+    [9, 13], [13, 14], [14, 15], [15, 16],
+    [13, 17], [17, 18], [18, 19], [19, 20], [0, 17],
+  ];
+  private twinAnchorX = 0.5;
+  private twinAnchorY = 0.5;
+  private twinScale = 1.0;
 
   /**
-   * Geometry Tab: Live 3D Golden Icosahedron & Nested Dual Dodecahedron Sculpture.
-   * Driven in real time by the user's 3D SO(3) head pose (pitch, yaw, roll) + hand pinch dual-morphism,
-   * with perspective depth-sorted hidden-line rendering and a real-time orthographic floor shadow.
+   * Geometry Tab: Live 3D Spatial Twin of whatever the camera sees (Face + Neck + Shoulders + Arms + Hands).
+   * Projects real MediaPipe 3D (x, y, z) landmarks into a smoothly orbiting white-cube gallery
+   * sculptural wireframe with depth-sorted chalk-paper facets, true hidden-surface shading,
+   * blinking ocular rings, live lips, and 3D articulated hands.
    */
-  private drawPhyllotaxisParastichySpecimen(frame: TelemetryFrame): void {
+  private drawLive3DSpatialTwin(frame: TelemetryFrame): void {
     const ctx = this.geoCtx;
-    const { w, h } = this.prepareCanvas(this.geometryCanvas, ctx, 380, 232);
+    const { w, h } = this.prepareCanvas(this.geometryCanvas, ctx, 380, 238);
     const tSec = frame.timestamp * 0.001;
+    const aspect = frame.videoAspect || 16 / 9;
 
-    // Smoothly couple to live 3D SO(3) head orientation + gentle orbital drift
-    const targetPitch = frame.face.detected ? (frame.face.pitchDeg * Math.PI) / 180 : 0.38;
-    const targetYaw = frame.face.detected ? (frame.face.yawDeg * Math.PI) / 180 : 0;
-    const targetRoll = frame.face.detected ? (frame.face.rollDeg * Math.PI) / 180 : 0;
-    this.smoothPitch += (targetPitch - this.smoothPitch) * 0.14;
-    this.smoothYaw += (targetYaw - this.smoothYaw) * 0.14;
-    this.smoothRoll += (targetRoll - this.smoothRoll) * 0.14;
+    const hasFace = frame.face.detected && frame.face.landmarks.length > 450;
+    const hasPose = frame.pose.detected && frame.pose.landmarks.length >= 17;
+    const hasHands = frame.hands.length > 0;
 
-    const rx = this.smoothPitch * 1.15 + 0.34;
-    const ry = this.smoothYaw * 1.35 + tSec * 0.42;
-    const rz = this.smoothRoll * 0.85;
+    // 1. Subtle architectural 3D pedestal grid at base of the gallery frame
+    const floorY = h - 22;
+    ctx.strokeStyle = RULE;
+    ctx.lineWidth = 0.75;
+    for (let i = -3; i <= 3; i++) {
+      const topX = w * 0.5 + i * 28;
+      const botX = w * 0.5 + i * 44;
+      ctx.beginPath();
+      ctx.moveTo(topX, floorY - 14);
+      ctx.lineTo(botX, floorY + 8);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(w * 0.14, floorY - 14);
+    ctx.lineTo(w * 0.86, floorY - 14);
+    ctx.moveTo(w * 0.08, floorY + 8);
+    ctx.lineTo(w * 0.92, floorY + 8);
+    ctx.stroke();
 
-    // Live hand pinch smoothly breathes the nested Dual Dodecahedron scale (0.618 -> 0.92)
-    const hand = frame.hands[0];
-    const dualScale = hand
-      ? 0.58 + Math.min(1, Math.max(0, (hand.pinchDistance - 0.04) / 0.24)) * 0.36
-      : 0.68 + Math.sin(tSec * 1.1) * 0.08;
+    if (!hasFace && !hasPose && !hasHands) {
+      ctx.font = '400 10px "IBM Plex Mono", monospace';
+      ctx.fillStyle = MUTED;
+      ctx.textAlign = 'center';
+      ctx.fillText('AWAITING LIVE 3D SUBJECT IN FRAME', w * 0.5, h * 0.46);
+      return;
+    }
+
+    // 2. Smoothly track subject center & scale so the 3D twin stays calmly framed with zero jumpiness
+    let targetAx = 0.5;
+    let targetAy = 0.52;
+    let targetScale = 1.0;
+
+    if (hasFace && frame.face.faceBounds) {
+      const b = frame.face.faceBounds;
+      targetAx = b.x + b.w * 0.5;
+      targetAy = b.y + b.h * 0.72;
+      targetScale = Math.max(0.75, Math.min(1.55, 0.34 / Math.max(0.14, b.h)));
+    } else if (hasPose) {
+      const sL = frame.pose.landmarks[11];
+      const sR = frame.pose.landmarks[12];
+      if (sL && sR) {
+        targetAx = (sL.x + sR.x) * 0.5;
+        targetAy = (sL.y + sR.y) * 0.5;
+        const shW = Math.hypot((sR.x - sL.x) * aspect, sR.y - sL.y);
+        targetScale = Math.max(0.7, Math.min(1.4, 0.52 / Math.max(0.2, shW)));
+      }
+    } else if (hasHands) {
+      targetAx = frame.hands[0].palmCenter.x;
+      targetAy = frame.hands[0].palmCenter.y;
+      targetScale = 1.25;
+    }
+
+    this.twinAnchorX += (targetAx - this.twinAnchorX) * 0.16;
+    this.twinAnchorY += (targetAy - this.twinAnchorY) * 0.16;
+    this.twinScale += (targetScale - this.twinScale) * 0.12;
+
+    // Gentle sculptural orbital parallax camera so real 3D nose/jaw/shoulder depth is immediately visible
+    const camYaw = Math.sin(tSec * 0.55) * 0.36;
+    const camPitch = -0.1 + Math.cos(tSec * 0.4) * 0.04;
+    const cY = Math.cos(camYaw), sY = Math.sin(camYaw);
+    const cX = Math.cos(camPitch), sX = Math.sin(camPitch);
 
     const cx = w * 0.5;
-    const cy = h * 0.44;
-    const R = Math.min(w * 0.34, h * 0.34);
-    const floorY = h - 28;
-    const camDist = 3.4;
+    const cy = h * 0.5;
+    const viewScale = Math.min(w, h) * 0.88 * this.twinScale;
+    const camDist = 2.6;
 
-    const cX = Math.cos(rx), sX = Math.sin(rx);
-    const cY = Math.cos(ry), sY = Math.sin(ry);
-    const cZ = Math.cos(rz), sZ = Math.sin(rz);
-
-    const rot3D = ([x, y, z]: [number, number, number], scale = 1): [number, number, number] => {
-      const sx = x * scale, sy = y * scale, sz = z * scale;
-      // Ry -> Rx -> Rz exact SO(3) matrix composition
-      const x1 = sx * cY + sz * sY;
-      const z1 = -sx * sY + sz * cY;
-      const y2 = sy * cX - z1 * sX;
-      const z2 = sy * sX + z1 * cX;
-      const x3 = x1 * cZ - y2 * sZ;
-      const y3 = x1 * sZ + y2 * cZ;
-      return [x3, y3, z2];
-    };
-
-    const project = ([x, y, z]: [number, number, number]) => {
-      const persp = camDist / (camDist - z);
+    const project3D = (p: Vec3, zBoost = 1.35) => {
+      const lx = (p.x - this.twinAnchorX) * aspect;
+      const ly = p.y - this.twinAnchorY;
+      const lz = p.z * aspect * zBoost;
+      const x1 = lx * cY + lz * sY;
+      const z1 = -lx * sY + lz * cY;
+      const y2 = ly * cX - z1 * sX;
+      const z2 = ly * sX + z1 * cX;
+      const persp = camDist / Math.max(0.7, camDist - z2);
       return {
-        x: cx + x * R * persp,
-        y: cy + y * R * persp,
-        z,
+        x: cx + x1 * viewScale * persp,
+        y: cy + y2 * viewScale * persp,
+        z: z2,
         persp,
       };
     };
 
-    // 1. Subtle isometric gallery floor plane beneath the hovering sculpture
-    ctx.strokeStyle = RULE;
-    ctx.lineWidth = 0.75;
-    ctx.beginPath();
-    ctx.ellipse(cx, floorY, R * 1.08, R * 0.24, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - R * 1.2, floorY);
-    ctx.lineTo(cx + R * 1.2, floorY);
-    ctx.stroke();
+    // 3. Render 3D Upper-Body & Arms Architectural Wireframe
+    if (hasPose) {
+      const plm = frame.pose.landmarks;
+      const inBounds = (p: Vec3 | undefined) =>
+        !!p && p.x > -0.06 && p.x < 1.06 && p.y > -0.06 && p.y < 1.06;
 
-    // Rotate both exact polyhedra
-    const icoRot = this.icoVerts.map((v) => rot3D(v, 1));
-    const icoProj = icoRot.map(project);
-    const dualRot = this.dualDodeca.verts.map((v) => rot3D(v, dualScale));
-    const dualProj = dualRot.map(project);
+      const sL = plm[11];
+      const sR = plm[12];
+      const eL = plm[13];
+      const eR = plm[14];
+      const wL = plm[15];
+      const wR = plm[16];
 
-    // 2. Real-time Orthographic Floor Shadow cast directly from the rotating 3D Icosahedron
-    ctx.strokeStyle = 'rgba(17, 17, 17, 0.10)';
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    for (const [a, b] of this.icoEdges) {
-      const pa = icoRot[a];
-      const pb = icoRot[b];
-      ctx.moveTo(cx + pa[0] * R * 0.92, floorY + pa[2] * R * 0.19);
-      ctx.lineTo(cx + pb[0] * R * 0.92, floorY + pb[2] * R * 0.19);
-    }
-    ctx.stroke();
+      if (inBounds(sL) && inBounds(sR)) {
+        const psL = project3D(sL, 0.75);
+        const psR = project3D(sR, 0.75);
+        const neckBase: Vec3 = {
+          x: (sL.x + sR.x) * 0.5,
+          y: (sL.y + sR.y) * 0.5 - 0.04,
+          z: (sL.z + sR.z) * 0.5,
+        };
+        const pNeck = project3D(neckBase, 0.75);
 
-    // 3. Depth-sorted edges (back-to-front painter's order for crisp 3D spatial clarity)
-    type RenderEdge = {
-      ax: number; ay: number; bx: number; by: number;
-      zAvg: number; isDual: boolean;
-    };
-    const renderEdges: RenderEdge[] = [];
+        ctx.save();
+        for (let r = 0; r < 3; r++) {
+          const dy = 0.04 + r * 0.09;
+          const taper = 1 - r * 0.08;
+          const midX = (sL.x + sR.x) * 0.5;
+          const halfW = ((sR.x - sL.x) * 0.5) * taper;
+          const zMid = (sL.z + sR.z) * 0.5;
+          const leftPt = project3D({ x: midX - halfW, y: (sL.y + sR.y) * 0.5 + dy, z: zMid }, 0.75);
+          const rightPt = project3D({ x: midX + halfW, y: (sL.y + sR.y) * 0.5 + dy, z: zMid }, 0.75);
+          const frontPt = project3D({ x: midX, y: (sL.y + sR.y) * 0.5 + dy, z: zMid - 0.06 * taper }, 0.75);
+          const backPt = project3D({ x: midX, y: (sL.y + sR.y) * 0.5 + dy, z: zMid + 0.06 * taper }, 0.75);
 
-    for (const [a, b] of this.icoEdges) {
-      const pa = icoProj[a];
-      const pb = icoProj[b];
-      renderEdges.push({
-        ax: pa.x, ay: pa.y, bx: pb.x, by: pb.y,
-        zAvg: (pa.z + pb.z) * 0.5,
-        isDual: false,
-      });
-    }
-    for (const [a, b] of this.dualDodeca.edges) {
-      const pa = dualProj[a];
-      const pb = dualProj[b];
-      renderEdges.push({
-        ax: pa.x, ay: pa.y, bx: pb.x, by: pb.y,
-        zAvg: (pa.z + pb.z) * 0.5,
-        isDual: true,
-      });
-    }
+          ctx.strokeStyle = 'rgba(17, 17, 17, 0.16)';
+          ctx.lineWidth = 0.8;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.moveTo(leftPt.x, leftPt.y);
+          ctx.quadraticCurveTo(backPt.x, backPt.y, rightPt.x, rightPt.y);
+          ctx.stroke();
 
-    renderEdges.sort((e1, e2) => e1.zAvg - e2.zAvg);
+          ctx.setLineDash([]);
+          ctx.strokeStyle = 'rgba(17, 17, 17, 0.42)';
+          ctx.lineWidth = 0.95;
+          ctx.beginPath();
+          ctx.moveTo(leftPt.x, leftPt.y);
+          ctx.quadraticCurveTo(frontPt.x, frontPt.y, rightPt.x, rightPt.y);
+          ctx.stroke();
+        }
 
-    for (const e of renderEdges) {
-      const depth = Math.max(0, Math.min(1, (e.zAvg + 1) * 0.5)); // 0 = far back, 1 = front
-      if (e.isDual) {
-        ctx.strokeStyle = `rgba(212, 56, 26, ${(0.18 + depth * 0.68).toFixed(2)})`;
-        ctx.lineWidth = 0.65 + depth * 0.65;
-        ctx.setLineDash(depth < 0.42 ? [2, 2.5] : []);
-      } else {
-        ctx.strokeStyle = `rgba(17, 17, 17, ${(0.14 + depth * 0.84).toFixed(2)})`;
-        ctx.lineWidth = 0.65 + depth * 0.95;
-        ctx.setLineDash(depth < 0.4 ? [2.5, 3] : []);
+        ctx.strokeStyle = 'rgba(17, 17, 17, 0.58)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(psL.x, psL.y);
+        ctx.lineTo(pNeck.x, pNeck.y);
+        ctx.lineTo(psR.x, psR.y);
+        ctx.stroke();
+
+        const drawLimb = (a: Vec3 | undefined, b: Vec3 | undefined) => {
+          if (!inBounds(a) || !inBounds(b) || !a || !b) return;
+          const pa = project3D(a, 0.75);
+          const pb = project3D(b, 0.75);
+          ctx.strokeStyle = 'rgba(17, 17, 17, 0.64)';
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          ctx.moveTo(pa.x, pa.y);
+          ctx.lineTo(pb.x, pb.y);
+          ctx.stroke();
+          ctx.fillStyle = INK;
+          ctx.beginPath();
+          ctx.arc(pb.x, pb.y, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        };
+        drawLimb(sL, eL);
+        drawLimb(eL, wL);
+        drawLimb(sR, eR);
+        drawLimb(eR, wR);
+
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(psL.x, psL.y, 2.4, 0, Math.PI * 2);
+        ctx.arc(psR.x, psR.y, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
-      ctx.beginPath();
-      ctx.moveTo(e.ax, e.ay);
-      ctx.lineTo(e.bx, e.by);
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-
-    // 4. Depth-weighted Icosahedron vertices (exact golden vertices)
-    for (const p of icoProj) {
-      const depth = Math.max(0, Math.min(1, (p.z + 1) * 0.5));
-      ctx.fillStyle = `rgba(17, 17, 17, ${(0.25 + depth * 0.75).toFixed(2)})`;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 1.3 + depth * 1.4, 0, Math.PI * 2);
-      ctx.fill();
     }
 
-    // 5. Crisp Swiss telemetry corner labels
+    // 4. Render 3D Sculpted Faceted Face Mesh (depth-sorted chalk occlusion + carbon wireframe)
+    if (hasFace) {
+      const flm = frame.face.landmarks;
+      const flat2D: [number, number][] = [];
+      const projPts: { x: number; y: number; z: number }[] = [];
+
+      for (const idx of this.twinFaceIndices) {
+        const p = flm[idx];
+        if (!p) continue;
+        flat2D.push([p.x * aspect, p.y]);
+        projPts.push(project3D(p, 1.55));
+      }
+
+      if (projPts.length >= 20) {
+        const delaunay = Delaunay.from(flat2D);
+        const { triangles } = delaunay;
+        const faceSpan = frame.face.faceBounds
+          ? frame.face.faceBounds.w * aspect * 0.44
+          : 0.14;
+
+        type Tri = { i0: number; i1: number; i2: number; zAvg: number };
+        const tris: Tri[] = [];
+        for (let t = 0; t < triangles.length; t += 3) {
+          const i0 = triangles[t];
+          const i1 = triangles[t + 1];
+          const i2 = triangles[t + 2];
+          const d01 = Math.hypot(flat2D[i0][0] - flat2D[i1][0], flat2D[i0][1] - flat2D[i1][1]);
+          const d12 = Math.hypot(flat2D[i1][0] - flat2D[i2][0], flat2D[i1][1] - flat2D[i2][1]);
+          const d20 = Math.hypot(flat2D[i2][0] - flat2D[i0][0], flat2D[i2][1] - flat2D[i0][1]);
+          if (d01 > faceSpan || d12 > faceSpan || d20 > faceSpan) continue;
+          const zAvg = (projPts[i0].z + projPts[i1].z + projPts[i2].z) / 3;
+          tris.push({ i0, i1, i2, zAvg });
+        }
+        tris.sort((a, b) => a.zAvg - b.zAvg);
+
+        ctx.save();
+        for (const tri of tris) {
+          const a = projPts[tri.i0];
+          const b = projPts[tri.i1];
+          const c = projPts[tri.i2];
+          const depth = Math.max(0, Math.min(1, 0.55 - tri.zAvg * 2.2));
+
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.lineTo(c.x, c.y);
+          ctx.closePath();
+
+          const shade = Math.round(236 + depth * 12);
+          ctx.fillStyle = `rgba(${shade}, ${shade}, ${shade - 2}, 0.72)`;
+          ctx.fill();
+
+          ctx.strokeStyle = `rgba(17, 17, 17, ${(0.18 + depth * 0.56).toFixed(2)})`;
+          ctx.lineWidth = 0.55 + depth * 0.45;
+          ctx.stroke();
+        }
+
+        // Vermilion sculptural nose-bridge meridian
+        const meridianIdx = [10, 168, 6, 1, 4];
+        ctx.strokeStyle = SIGNAL;
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        meridianIdx.forEach((lmIdx, k) => {
+          const p = flm[lmIdx];
+          if (!p) return;
+          const pp = project3D(p, 1.55);
+          if (k === 0) ctx.moveTo(pp.x, pp.y);
+          else ctx.lineTo(pp.x, pp.y);
+        });
+        ctx.stroke();
+
+        // Live blinking eye ovals in 3D space
+        const eyePairs: [number, number, number, number][] = [
+          [33, 133, 159, 145],
+          [362, 263, 386, 374],
+        ];
+        for (const [lIdx, rIdx, tIdx, bIdx] of eyePairs) {
+          const pl = project3D(flm[lIdx], 1.55);
+          const pr = project3D(flm[rIdx], 1.55);
+          const pt = project3D(flm[tIdx], 1.55);
+          const pb = project3D(flm[bIdx], 1.55);
+          ctx.strokeStyle = frame.face.isBlinking ? SIGNAL : INK;
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          ctx.moveTo(pl.x, pl.y);
+          ctx.quadraticCurveTo(pt.x, pt.y, pr.x, pr.y);
+          ctx.quadraticCurveTo(pb.x, pb.y, pl.x, pl.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 5. Render 3D Articulated Hands (21 joints × up to 2 hands)
+    if (hasHands) {
+      ctx.save();
+      for (const hand of frame.hands) {
+        const hProj = hand.landmarks.map((p) => project3D(p, 1.3));
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        for (const [a, b] of this.handBones) {
+          const pa = hProj[a];
+          const pb = hProj[b];
+          if (!pa || !pb) continue;
+          ctx.moveTo(pa.x, pa.y);
+          ctx.lineTo(pb.x, pb.y);
+        }
+        ctx.stroke();
+
+        for (const ti of [4, 8, 12, 16, 20]) {
+          const pt = hProj[ti];
+          if (!pt) continue;
+          ctx.fillStyle = ti === 8 ? SIGNAL : INK;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 6. Crisp Swiss exhibition specimen readouts
     ctx.font = '400 9.5px "IBM Plex Mono", monospace';
     ctx.fillStyle = MUTED;
     ctx.textAlign = 'left';
-    ctx.fillText('V=12  E=30  F=20  (χ=2)', 4, 12);
-    ctx.fillText(`DUAL SCALE  λ=${dualScale.toFixed(2)}`, 4, h - 5);
+    const vertTotal =
+      (hasFace ? this.twinFaceIndices.length : 0) +
+      (hasPose ? 6 : 0) +
+      frame.hands.length * 21;
+    ctx.fillText(`MESH  V=${vertTotal}`, 4, 12);
+    ctx.fillText(`ORBIT  ${((camYaw * 180) / Math.PI).toFixed(1)}°`, 4, h - 5);
     ctx.textAlign = 'right';
-    ctx.fillText('φ = (1+√5)/2', w - 4, 12);
     ctx.fillText(
-      frame.face.detected
-        ? `SO(3) ${frame.face.yawDeg.toFixed(0)}°`
-        : 'ORBITING',
+      hasFace
+        ? `(${frame.face.pitchDeg.toFixed(0)}°, ${frame.face.yawDeg.toFixed(0)}°, ${frame.face.rollDeg.toFixed(0)}°)`
+        : '3D POSE',
       w - 4,
-      h - 5
+      12
     );
+    ctx.fillText('PERSPECTIVE  ℝ³', w - 4, h - 5);
   }
 
   /**
