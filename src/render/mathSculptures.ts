@@ -474,20 +474,20 @@ export function drawStackedInfinityTriangles(
 }
 
 /**
- * 6. Complex Neck Hyperbolic Paraboloid & Guilloché Filigree Loom
- *    Replaces the stiff triangle grid with an ultra-refined woven hyperbolic string-art
- *    lattice + interlaced harmonic Guilloché wave bands that bend smoothly along the
- *    live neck spine and clip pixel-perfectly to the user's real neck via BodyMaskEngine.
+ * 6. Neckerchief-Shaped Natural Orb-Weaver Spider Web
+ *    Wraps snugly around the neck column like a silk neckerchief (strictly separated
+ *    below the chin/face with zero face connection, draping into a soft V-collar over
+ *    the sternal notch), bends along the curved Bezier neck spine with 3D yaw shift,
+ *    and is pixel-clipped to the live BodyMaskEngine neck silhouette.
  */
-export function drawNeckHyperbolicFiligree(
+export function drawNeckSpiderWebNeckerchief(
   ctx: CanvasRenderingContext2D,
   neckTop: { x: number; y: number },
   neckBot: { x: number; y: number },
   shoulderW: number,
   shAngle: number,
   headRollRad: number,
-  headYawRad: number,
-  tSec: number
+  headYawRad: number
 ): void {
   const dx = neckBot.x - neckTop.x;
   const dy = neckBot.y - neckTop.y;
@@ -523,71 +523,123 @@ export function drawNeckHyperbolicFiligree(
     return { x: rx / rl, y: ry / rl };
   };
 
-  const yawShift = Math.max(-0.35, Math.min(0.35, Math.sin(headYawRad) * 0.45));
-  const baseHalfW = shoulderW * 0.24;
+  const yawShift = Math.max(-0.36, Math.min(0.36, Math.sin(headYawRad) * 0.48));
+  const baseHalfW = shoulderW * 0.22;
 
-  // Map (u in -1..1 across neck width, v in 0..1 down neck) to live curved neck surface
   const neckPt = (u: number, v: number) => {
     const c = evalSpine(v);
     const r = evalRight(v);
-    const flare = 0.78 + v * 0.62;
-    // Cylindrical wrap compression near left/right neck edges
-    const uCyl = Math.sin(u * Math.PI * 0.46) + yawShift * (1 - u * u) * (1 - v * 0.5);
-    const dist = uCyl * baseHalfW * flare;
+    const flare = 0.72 + Math.pow(v, 1.25) * 0.78;
+    const uCyl = Math.sin(u * Math.PI * 0.48) + yawShift * (1 - u * u) * (1 - v * 0.45);
     return {
-      x: c.x + r.x * dist,
-      y: c.y + r.y * dist,
+      x: c.x + r.x * (uCyl * baseHalfW * flare),
+      y: c.y + r.y * (uCyl * baseHalfW * flare),
     };
   };
 
+  // Neckerchief clipping silhouette (strictly below chin, dipping into soft V-drape at sternum)
   ctx.save();
-  ctx.lineCap = 'round';
-
-  // A. Hyperbolic Paraboloid (Ruled Saddle String-Art Lattice) — 16 cross-woven geodesic chords
-  const strands = 16;
   ctx.beginPath();
-  for (let i = 0; i <= strands; i++) {
-    const f = i / strands;
-    const uA = -1 + 2 * f;
-    const uB = 1 - 2 * f;
-    // Ruling family 1: top edge -> opposite bottom edge (creates hyperbolic waist envelope!)
-    const p1 = neckPt(uA, 0);
-    const p2 = neckPt(uB * 0.65, 1);
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
+  const edgeSteps = 18;
+  for (let i = 0; i <= edgeSteps; i++) {
+    const u = -1 + (2 * i) / edgeSteps;
+    const vTop = 0.06 + (1 - u * u) * 0.06;
+    const p = neckPt(u, vTop);
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+  for (let i = 1; i <= 10; i++) {
+    const v = 0.06 + (i / 10) * 0.84;
+    const p = neckPt(1, v);
+    ctx.lineTo(p.x, p.y);
+  }
+  for (let i = edgeSteps; i >= 0; i--) {
+    const u = -1 + (2 * i) / edgeSteps;
+    const vBot = 0.84 + Math.pow(1 - Math.abs(u), 1.35) * 0.26;
+    const p = neckPt(u, Math.min(1.12, vBot));
+    ctx.lineTo(p.x, p.y);
+  }
+  for (let i = 9; i >= 0; i--) {
+    const v = 0.06 + (i / 10) * 0.84;
+    const p = neckPt(-1, v);
+    ctx.lineTo(p.x, p.y);
+  }
+  ctx.closePath();
 
-    // Ruling family 2: left edge -> right edge shifted diagonally
-    const q1 = neckPt(-1, f);
-    const q2 = neckPt(1, 1 - f);
-    ctx.moveTo(q1.x, q1.y);
-    ctx.lineTo(q2.x, q2.y);
+  ctx.strokeStyle = 'rgba(200, 162, 90, 0.52)';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  ctx.clip();
+
+  // Natural Orb-Weaver Spider Web mapped onto the curved neckerchief surface
+  const hubU = yawShift * 0.35;
+  const hubV = 0.56;
+  const spokes = 22;
+  const rings = 13;
+
+  const webPt = (angle: number, radiusNorm: number) => {
+    const u = hubU + Math.cos(angle) * radiusNorm * 1.18;
+    const v = hubV + Math.sin(angle) * radiusNorm * 0.66;
+    return neckPt(Math.max(-1.15, Math.min(1.15, u)), Math.max(0.02, Math.min(1.15, v)));
+  };
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const hubScreen = neckPt(hubU, hubV);
+  ctx.beginPath();
+  for (let s = 0; s < spokes; s++) {
+    const a = (s / spokes) * Math.PI * 2;
+    const outer = webPt(a, 1.05);
+    ctx.moveTo(hubScreen.x, hubScreen.y);
+    ctx.lineTo(outer.x, outer.y);
   }
   ctx.strokeStyle = HALO;
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(200, 162, 90, 0.56)';
-  ctx.lineWidth = 0.68;
+  ctx.strokeStyle = 'rgba(200, 162, 90, 0.58)';
+  ctx.lineWidth = 0.72;
   ctx.stroke();
 
-  // B. Interlaced Guilloché Harmonic Wave Bands wrapping horizontally around the neck
-  const bands = 6;
-  const waveSteps = 40;
-  for (let b = 0; b < bands; b++) {
-    const vBase = (b + 0.5) / bands;
-    const phase = tSec * 0.6 + b * 0.85;
+  for (let k = 1; k <= rings; k++) {
+    const t = Math.pow(k / rings, 1.06);
+    const isAccent = k % 4 === 0 || k === rings;
 
     ctx.beginPath();
-    for (let s = 0; s <= waveSteps; s++) {
-      const u = -1 + (2 * s) / waveSteps;
-      const vWave = vBase + Math.sin(u * Math.PI * 3 + phase) * 0.055;
-      const pt = neckPt(u, Math.max(0, Math.min(1, vWave)));
-      if (s === 0) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
+    for (let s = 0; s < spokes; s++) {
+      const a0 = (s / spokes) * Math.PI * 2;
+      const a1 = ((s + 1) / spokes) * Math.PI * 2;
+      const aMid = (a0 + a1) * 0.5;
+
+      const p0 = webPt(a0, t);
+      const p1 = webPt(a1, t);
+      const pCtrl = webPt(aMid, t * (0.89 - 0.03 * t));
+
+      if (s === 0) ctx.moveTo(p0.x, p0.y);
+      ctx.quadraticCurveTo(pCtrl.x, pCtrl.y, p1.x, p1.y);
     }
-    ctx.strokeStyle = b % 2 === 0 ? 'rgba(239, 236, 228, 0.72)' : 'rgba(92, 155, 138, 0.62)';
-    ctx.lineWidth = b % 2 === 0 ? 0.82 : 0.7;
-    ctx.stroke();
+    ctx.closePath();
+
+    if (isAccent) {
+      ctx.strokeStyle = HALO;
+      ctx.lineWidth = 1.65;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(200, 162, 90, 0.74)';
+      ctx.lineWidth = 0.82;
+      ctx.stroke();
+    } else {
+      const alpha = (0.36 + 0.30 * (1 - t * 0.42)).toFixed(2);
+      ctx.strokeStyle = `rgba(239, 236, 228, ${alpha})`;
+      ctx.lineWidth = 0.62;
+      ctx.stroke();
+    }
   }
+
+  ctx.fillStyle = OCHRE;
+  ctx.beginPath();
+  ctx.arc(hubScreen.x, hubScreen.y, 2.0, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.restore();
 }
