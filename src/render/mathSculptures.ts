@@ -53,7 +53,7 @@ for (let i = 0; i < SSD_VERTS.length; i++) {
 }
 
 /**
- * 1. True 3D Small Stellated Dodecahedron {5/2, 5} (Kepler-Poinsot Star Polyhedron)
+ * 1. True 3D Small Stellated Dodecahedron {5/2, 5}
  */
 export function drawStellatedDodecahedron(
   ctx: CanvasRenderingContext2D,
@@ -78,16 +78,6 @@ export function drawStellatedDodecahedron(
   ctx.save();
   ctx.lineCap = 'round';
 
-  // Subtle outer meridian halo ring framing the polyhedron
-  ctx.strokeStyle = 'rgba(200, 162, 90, 0.26)';
-  ctx.lineWidth = 0.75;
-  ctx.setLineDash([3, 5]);
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius * 1.04, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Back star edges
   ctx.strokeStyle = 'rgba(200, 162, 90, 0.32)';
   ctx.lineWidth = 0.75;
   ctx.beginPath();
@@ -99,7 +89,6 @@ export function drawStellatedDodecahedron(
   }
   ctx.stroke();
 
-  // Front star edges
   ctx.beginPath();
   for (const [a, b] of SSD_EDGES) {
     if ((proj[a].z + proj[b].z) * 0.5 >= 0) {
@@ -115,7 +104,6 @@ export function drawStellatedDodecahedron(
   ctx.lineWidth = 1.0;
   ctx.stroke();
 
-  // 12 precision star-tip apexes
   for (const pt of proj) {
     const front = pt.z >= 0;
     ctx.fillStyle = front ? OCHRE : 'rgba(200, 162, 90, 0.44)';
@@ -128,8 +116,6 @@ export function drawStellatedDodecahedron(
 
 /**
  * 2. Pose-Locked 3D Parametric Möbius Strip
- *    Stays gracefully aligned to `axisAngle` (e.g. horizontal across torso or along forearm)
- *    while animating the topological phase smoothly around the loop.
  */
 export function drawAlignedMobiusStrip(
   ctx: CanvasRenderingContext2D,
@@ -146,7 +132,6 @@ export function drawAlignedMobiusStrip(
   const phase = tSec * 0.45;
   const cam = 4.6;
 
-  // Compute in local frame (X = along axisAngle, Y = perpendicular), then rotate by axisAngle
   const cosA = Math.cos(axisAngle);
   const sinA = Math.sin(axisAngle);
 
@@ -155,7 +140,6 @@ export function drawAlignedMobiusStrip(
     const v = vNorm * halfWidth;
     const halfU = uShift * 0.5;
     const r = majorR + v * Math.cos(halfU);
-    // Horizontal loop in X-Z plane tilted gracefully so the 180-deg twist is unmistakably visible
     const lx = r * Math.cos(uShift);
     const ly = r * Math.sin(uShift) * squashY + v * Math.sin(halfU) * 0.88;
     const lz = (r * Math.sin(uShift)) / Math.max(1, majorR);
@@ -173,7 +157,6 @@ export function drawAlignedMobiusStrip(
   ctx.save();
   ctx.lineCap = 'round';
 
-  // Ruled transverse cross-ribs
   ctx.strokeStyle = 'rgba(92, 155, 138, 0.40)';
   ctx.lineWidth = 0.72;
   ctx.beginPath();
@@ -186,7 +169,6 @@ export function drawAlignedMobiusStrip(
   }
   ctx.stroke();
 
-  // Longitudinal topological strands
   for (const vNorm of vLines) {
     const isBoundary = Math.abs(vNorm) === 1;
     const isCenter = vNorm === 0;
@@ -234,7 +216,6 @@ export function drawContinuousSquareSpiral(
   const layers = 14;
   const stepAngle = 0.148 * direction;
   const shrink = 1 / (Math.cos(Math.abs(stepAngle)) + Math.sin(Math.abs(stepAngle)));
-  // Gently breathes around the bone's natural orientation so it stays aligned to the arm
   const rot = baseAngle + Math.sin(tSec * 0.45) * 0.14 * direction;
 
   ctx.save();
@@ -345,121 +326,172 @@ export function drawTrefoilKnot(
 }
 
 /**
- * 5. Infinity Triangle Loops (Whirling Inscribed Equilateral Triangles)
- *    Every inner triangle's vertices lie exactly on the edges of its parent triangle,
- *    creating a crisp, mathematically exact infinite triangular vortex covering the full torso.
+ * 5. Full-Torso Stacked Infinity Triangle Tessellation
+ *    Fills the entire anatomical torso polygon (collarbone to waist, left side to right side)
+ *    with edge-to-edge stacked small alternating triangles (▲ ▼), where EVERY triangle cell
+ *    contains its own recursive whirling Infinity Triangle Loop spiraling inward.
  */
-export function drawInfinityTriangleLoops(
+export function drawStackedInfinityTriangles(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  outerRadius: number,
-  baseAngle: number,
+  sL: { x: number; y: number },
+  sR: { x: number; y: number },
+  hL: { x: number; y: number },
+  hR: { x: number; y: number },
+  shoulderW: number,
+  shAngle: number,
   tSec: number
 ): void {
-  const layers = 22;
-  const alpha = 0.115;
-  const shrink = Math.sin(Math.PI / 3) / Math.sin(Math.PI / 3 + alpha);
-  const startAngle = baseAngle - Math.PI / 2 + Math.sin(tSec * 0.35) * 0.08;
+  const shMidX = (sL.x + sR.x) * 0.5;
+  const shMidY = (sL.y + sR.y) * 0.5;
+  const hipMidX = (hL.x + hR.x) * 0.5;
+  const hipMidY = (hL.y + hR.y) * 0.5;
+  const torsoLen = Math.max(shoulderW * 1.05, Math.hypot(hipMidX - shMidX, hipMidY - shMidY));
 
   ctx.save();
-  ctx.translate(cx, cy);
+  ctx.translate(shMidX, shMidY);
+  ctx.rotate(shAngle);
+
+  const topY = shoulderW * 0.08;
+  const botY = torsoLen * 1.06;
+  const halfTopW = shoulderW * 0.44;
+  const halfMidW = shoulderW * 0.48;
+  const halfBotW = shoulderW * 0.42;
+
+  ctx.beginPath();
+  ctx.moveTo(-halfTopW, topY);
+  ctx.lineTo(halfTopW, topY);
+  ctx.quadraticCurveTo(halfMidW, (topY + botY) * 0.42, halfBotW, botY);
+  ctx.lineTo(-halfBotW, botY);
+  ctx.quadraticCurveTo(-halfMidW, (topY + botY) * 0.42, -halfTopW, topY);
+  ctx.closePath();
+
+  ctx.strokeStyle = 'rgba(200, 162, 90, 0.34)';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  ctx.clip();
+
+  const side = Math.max(38, shoulderW * 0.235);
+  const triH = (side * Math.sqrt(3)) / 2;
+  const cols = Math.ceil((halfMidW * 2) / (side * 0.5)) + 3;
+  const rows = Math.ceil((botY - topY) / triH) + 2;
+
+  const startX = -halfMidW - side;
+  const startY = topY - triH * 0.25;
+
+  const layers = 7;
+  const twist = 0.135;
+  const shrink = Math.sin(Math.PI / 3) / Math.sin(Math.PI / 3 + twist);
+  const circumR = side / Math.sqrt(3);
+
   ctx.lineJoin = 'miter';
 
-  let r = outerRadius;
-  let angle = startAngle;
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const pointingUp = (row + col) % 2 === 0;
+      const cx = startX + col * (side * 0.5);
+      const cy = startY + row * triH + (pointingUp ? (triH * 2) / 3 : triH / 3);
 
-  for (let i = 0; i < layers; i++) {
-    const t = i / (layers - 1);
+      const baseOrient = pointingUp ? -Math.PI / 2 : Math.PI / 2;
+      const wavePhase = Math.sin(tSec * 0.9 + row * 0.45 + col * 0.35) * 0.04;
 
-    ctx.beginPath();
-    for (let k = 0; k < 3; k++) {
-      const a = angle + (k * Math.PI * 2) / 3;
-      const x = Math.cos(a) * r;
-      const y = Math.sin(a) * r;
-      if (k === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      let r = circumR;
+      let ang = baseOrient;
+
+      for (let l = 0; l < layers; l++) {
+        const t = l / (layers - 1);
+        ctx.beginPath();
+        for (let k = 0; k < 3; k++) {
+          const a = ang + (k * Math.PI * 2) / 3;
+          const x = cx + Math.cos(a) * r;
+          const y = cy + Math.sin(a) * r;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+
+        if (l === 0) {
+          ctx.strokeStyle = HALO;
+          ctx.lineWidth = 1.65;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(239, 236, 228, 0.72)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        } else if (l % 2 === 0) {
+          const alpha = (0.64 - t * 0.36).toFixed(2);
+          ctx.strokeStyle = `rgba(200, 162, 90, ${alpha})`;
+          ctx.lineWidth = 0.72 - t * 0.2;
+          ctx.stroke();
+        } else {
+          const alpha = (0.56 - t * 0.34).toFixed(2);
+          ctx.strokeStyle = `rgba(239, 236, 228, ${alpha})`;
+          ctx.lineWidth = 0.65 - t * 0.2;
+          ctx.stroke();
+        }
+
+        r *= shrink;
+        ang += (pointingUp ? 1 : -1) * (twist + wavePhase * 0.25);
+      }
     }
-    ctx.closePath();
-
-    if (i === 0) {
-      ctx.strokeStyle = HALO;
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(239, 236, 228, 0.90)';
-      ctx.lineWidth = 1.15;
-      ctx.stroke();
-    } else if (i % 4 === 0) {
-      const aVal = (0.82 - t * 0.45).toFixed(2);
-      ctx.strokeStyle = `rgba(200, 162, 90, ${aVal})`;
-      ctx.lineWidth = 0.95 - t * 0.25;
-      ctx.stroke();
-    } else {
-      const aVal = (0.72 - t * 0.46).toFixed(2);
-      ctx.strokeStyle = `rgba(239, 236, 228, ${aVal})`;
-      ctx.lineWidth = 0.8 - t * 0.25;
-      ctx.stroke();
-    }
-
-    r *= shrink;
-    angle += alpha;
   }
 
-  ctx.fillStyle = OCHRE;
-  ctx.beginPath();
-  ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
-  ctx.fill();
   ctx.restore();
 }
 
 /**
- * 6. Clean Low-Poly Biometric Neck Facet Grid
- *    Crisp white architectural facets with bright circular vertex dots locked from
- *    jaw/chin down to the collarbone yoke.
+ * 6. Independent Low-Poly Biometric Neck Facet Grid
+ *    Cleanly separated from the face (always starts below the jawline/chin gap) and
+ *    covers the full neck column down to the collarbone in ANY head tilt or posture.
  */
 export function drawNeckFacetGrid(
   ctx: CanvasRenderingContext2D,
-  chin: { x: number; y: number },
-  shMid: { x: number; y: number },
+  neckStart: { x: number; y: number },
+  neckEnd: { x: number; y: number },
   shoulderW: number,
   shAngle: number
 ): void {
-  const neckVecX = shMid.x - chin.x;
-  const neckVecY = shMid.y - chin.y;
-  const neckLen = Math.max(shoulderW * 0.18, Math.hypot(neckVecX, neckVecY));
+  const neckVecX = neckEnd.x - neckStart.x;
+  const neckVecY = neckEnd.y - neckStart.y;
+  const rawLen = Math.hypot(neckVecX, neckVecY);
+  const neckLen = Math.max(shoulderW * 0.22, rawLen);
 
-  const downX = neckVecX / Math.max(1, Math.hypot(neckVecX, neckVecY));
-  const downY = neckVecY / Math.max(1, Math.hypot(neckVecX, neckVecY));
-  const rightX = Math.cos(shAngle);
-  const rightY = Math.sin(shAngle);
+  const downX = rawLen > 1 ? neckVecX / rawLen : -Math.sin(shAngle);
+  const downY = rawLen > 1 ? neckVecY / rawLen : Math.cos(shAngle);
+  const rightX = downY;
+  const rightY = -downX;
 
   const pt = (alongFrac: number, sideFrac: number) => ({
-    x: chin.x + downX * (neckLen * alongFrac) + rightX * (shoulderW * sideFrac),
-    y: chin.y + downY * (neckLen * alongFrac) + rightY * (shoulderW * sideFrac),
+    x: neckStart.x + downX * (neckLen * alongFrac) + rightX * (shoulderW * sideFrac),
+    y: neckStart.y + downY * (neckLen * alongFrac) + rightY * (shoulderW * sideFrac),
   });
 
   const v = [
-    pt(0.02, -0.13),
+    pt(0.04, -0.145),
     pt(0.0, 0.0),
-    pt(0.02, 0.13),
+    pt(0.04, 0.145),
 
-    pt(0.42, -0.145),
-    pt(0.46, 0.0),
-    pt(0.42, 0.145),
+    pt(0.36, -0.15),
+    pt(0.38, 0.0),
+    pt(0.36, 0.15),
 
-    pt(0.88, -0.24),
-    pt(0.94, -0.11),
-    pt(1.0, 0.0),
-    pt(0.94, 0.11),
-    pt(0.88, 0.24),
+    pt(0.70, -0.17),
+    pt(0.72, 0.0),
+    pt(0.70, 0.17),
+
+    pt(0.96, -0.24),
+    pt(1.0, -0.10),
+    pt(1.0, 0.10),
+    pt(0.96, 0.24),
   ];
 
   const edges: [number, number][] = [
     [0, 1], [1, 2],
     [0, 3], [1, 3], [1, 4], [1, 5], [2, 5],
     [3, 4], [4, 5],
-    [3, 6], [3, 7], [4, 7], [4, 8], [4, 9], [5, 9], [5, 10],
-    [6, 7], [7, 8], [8, 9], [9, 10],
+    [3, 6], [3, 7], [4, 6], [4, 7], [4, 8], [5, 7], [5, 8],
+    [6, 7], [7, 8],
+    [6, 9], [6, 10], [7, 10], [7, 11], [8, 11], [8, 12],
+    [9, 10], [10, 11], [11, 12],
   ];
 
   ctx.save();

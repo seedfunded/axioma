@@ -10,8 +10,8 @@ import { PHI } from '../math/metrics';
 import {
   drawAlignedMobiusStrip,
   drawContinuousSquareSpiral,
-  drawInfinityTriangleLoops,
   drawNeckFacetGrid,
+  drawStackedInfinityTriangles,
   drawTrefoilKnot,
 } from './mathSculptures';
 
@@ -220,43 +220,56 @@ export class GeometryLayerRenderer {
     const downX = -Math.sin(shAngle);
     const downY = Math.cos(shAngle);
 
-    const hipMid: Vec2 =
-      hL && hR
-        ? { x: (hL.x + hR.x) * 0.5, y: (hL.y + hR.y) * 0.5 }
-        : {
-            x: shMid.x + downX * shoulderW * 1.32,
-            y: shMid.y + downY * shoulderW * 1.32,
-          };
+    const estHL: Vec2 = hL ?? {
+      x: sL.x + downX * shoulderW * 1.32,
+      y: sL.y + downY * shoulderW * 1.32,
+    };
+    const estHR: Vec2 = hR ?? {
+      x: sR.x + downX * shoulderW * 1.32,
+      y: sR.y + downY * shoulderW * 1.32,
+    };
 
-    const torsoLen = Math.max(shoulderW * 0.95, Math.hypot(hipMid.x - shMid.x, hipMid.y - shMid.y));
     const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => ({
       x: a.x + (b.x - a.x) * t,
       y: a.y + (b.y - a.y) * t,
     });
 
-    // Exact neck top anchor (chin from FaceMesh, or pose mouth midpoint fallback)
-    let neckTop: Vec2;
+    // Independent Pose-driven neck anchor (works even when head is tilted back & face isn't detected!)
+    const pEarL = ok(7);
+    const pEarR = ok(8);
+    const pMouthL = ok(9);
+    const pMouthR = ok(10);
+
+    let headBase: Vec2;
     if (frame.face.detected && frame.face.landmarks[152]) {
-      neckTop = {
+      headBase = {
         x: this.projX(frame.face.landmarks[152].x, vp),
         y: this.projY(frame.face.landmarks[152].y, vp),
       };
+    } else if (pMouthL && pMouthR) {
+      headBase = { x: (pMouthL.x + pMouthR.x) * 0.5, y: (pMouthL.y + pMouthR.y) * 0.5 };
+    } else if (pEarL && pEarR) {
+      headBase = {
+        x: (pEarL.x + pEarR.x) * 0.5 + downX * shoulderW * 0.14,
+        y: (pEarL.y + pEarR.y) * 0.5 + downY * shoulderW * 0.14,
+      };
     } else {
-      neckTop = {
-        x: shMid.x - downX * shoulderW * 0.26,
-        y: shMid.y - downY * shoulderW * 0.26,
+      headBase = {
+        x: shMid.x - downX * shoulderW * 0.34,
+        y: shMid.y - downY * shoulderW * 0.34,
       };
     }
 
-    // 0. Delicate structural alignment chords threading neck, torso, and arms
+    // Separate neck grid cleanly from the face by starting 14% below headBase -> shMid
+    const neckStart = lerpPt(headBase, shMid, 0.14);
+    const neckEnd = lerpPt(headBase, shMid, 0.98);
+
+    // 0. Delicate structural alignment chords for arms only
     ctx.save();
     ctx.strokeStyle = 'rgba(200, 162, 90, 0.24)';
     ctx.lineWidth = 0.72;
     ctx.setLineDash([4, 5]);
     ctx.beginPath();
-    ctx.moveTo(neckTop.x, neckTop.y); ctx.lineTo(shMid.x, shMid.y);
-    ctx.moveTo(sL.x, sL.y); ctx.lineTo(sR.x, sR.y);
-    ctx.moveTo(shMid.x, shMid.y); ctx.lineTo(hipMid.x, hipMid.y);
     if (eL) { ctx.moveTo(sL.x, sL.y); ctx.lineTo(eL.x, eL.y); }
     if (eL && wL) { ctx.moveTo(eL.x, eL.y); ctx.lineTo(wL.x, wL.y); }
     if (eR) { ctx.moveTo(sR.x, sR.y); ctx.lineTo(eR.x, eR.y); }
@@ -265,20 +278,12 @@ export class GeometryLayerRenderer {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 1. NECK — Clean Low-Poly Biometric Facet Grid locked strictly from chin to collarbone
-    drawNeckFacetGrid(ctx, neckTop, shMid, shoulderW, shAngle);
+    // 1. NECK (Independent & Separated from Face) — Clean Low-Poly Biometric Facet Grid
+    drawNeckFacetGrid(ctx, neckStart, neckEnd, shoulderW, shAngle);
 
-    // 2. FULL CHEST TO LOWER UPPER BODY — Full-Scale Infinity Triangle Loops
-    //    Centered cleanly on the torso (50% down shMid->hipMid) so it covers chest through waist
-    const torsoCenter = lerpPt(shMid, hipMid, 0.50);
-    drawInfinityTriangleLoops(
-      ctx,
-      torsoCenter.x,
-      torsoCenter.y,
-      Math.max(shoulderW * 0.62, torsoLen * 0.52),
-      shAngle,
-      tSec
-    );
+    // 2. FULL CHEST TO LOWER UPPER BODY — Stacked Small Infinity Triangle Tessellation
+    //    Covers the entire torso from collarbone to waist in any pose
+    drawStackedInfinityTriangles(ctx, sL, sR, estHL, estHR, shoulderW, shAngle, tSec);
 
     // 3. Upper Arms (Shoulder -> Elbow) — Two Bone-Aligned Continuous Square Spirals per arm
     const drawUpperArmSpirals = (sh: Vec2, el: Vec2 | null, dir: number) => {
