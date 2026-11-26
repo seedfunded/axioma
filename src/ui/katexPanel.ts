@@ -36,7 +36,7 @@ export class KatexInspector {
     if (state.activeTab === 'equations') {
       this.renderEquationsTab(container, frame);
     } else if (state.activeTab === 'geometry') {
-      this.renderGeometryTab(container, frame, state);
+      this.renderGeometryTab(container, frame);
     } else {
       this.renderPlaygroundTab(container, frame, state, lissajous, rose);
     }
@@ -44,6 +44,7 @@ export class KatexInspector {
 
   private renderEquationsTab(container: HTMLElement, frame: TelemetryFrame): void {
     const f = frame.face;
+    const m = f.mouth;
     const h = frame.hands[0];
     const p = frame.pose;
 
@@ -51,6 +52,12 @@ export class KatexInspector {
       `\\text{EAR} = \\frac{\\|p_2 - p_6\\| + \\|p_3 - p_5\\|}{2\\|p_1 - p_4\\|} = ${
         f.detected ? f.earAvg.toFixed(3) : '\\text{—}'
       }`
+    );
+
+    const oralFormula = renderTex(
+      `\\text{MAR} = \\frac{\\|p_{13} - p_{14}\\|}{\\|p_{78} - p_{308}\\|} = ${
+        f.detected ? m.mar.toFixed(3) : '\\text{—}'
+      },\\quad \\tau_{\\text{tongue}} = ${(m.tongueOut * 100).toFixed(0)}\\%`
     );
 
     const handVelFormula = h
@@ -89,13 +96,11 @@ export class KatexInspector {
         )
       : renderTex(`(\\alpha, \\beta, \\gamma) = \\text{Euler}(R_{3\\times 3})`);
 
-    const motionFormula = renderTex(
-      `E_k \\propto \\sum_{i,j} \\|\\vec{v}_{ij}\\|^2 = ${frame.motion.kineticEnergy.toFixed(
-        1
-      )}\\quad (\\angle ${frame.motion.dominantAngleDeg.toFixed(0)}^{\\circ})`
-    );
-
     const earPercent = Math.min(100, Math.max(0, (f.earAvg / 0.38) * 100));
+
+    const nonPrimaryEntities = frame.entities.filter(
+      (e) => !(e.category === 'human' && e.index === 1 && (f.detected || p.detected))
+    );
 
     container.innerHTML = `
       <section class="plate-card ${f.isBlinking ? 'plate-card--alert' : ''}">
@@ -120,9 +125,25 @@ export class KatexInspector {
         </div>
       </section>
 
-      <section class="plate-card">
+      <section class="plate-card ${m.isTongueOut ? 'plate-card--alert' : ''}">
         <header class="plate-card__head">
           <span class="plate-index">EQ. 02</span>
+          <span class="plate-title">Oral &amp; Tongue Kinematics</span>
+          <span class="plate-status ${m.isTongueOut ? 'is-active' : m.isMouthOpen ? 'is-celadon' : ''}">${
+            m.isTongueOut ? 'TONGUE OUT' : m.isMouthOpen ? 'OPEN' : 'CLOSED'
+          }</span>
+        </header>
+        <div class="tex-block">${oralFormula}</div>
+        <div class="stat-row">
+          <div><span class="stat-label">JAW OPEN</span><span class="stat-val">${(m.jawOpen * 100).toFixed(0)}%</span></div>
+          <div><span class="stat-label">TONGUE EVENTS</span><span class="stat-val">${m.tongueCount}</span></div>
+          <div><span class="stat-label">CURVE</span><span class="stat-val">${m.isTongueOut ? 'PARABOLIC' : 'LINEAR'}</span></div>
+        </div>
+      </section>
+
+      <section class="plate-card">
+        <header class="plate-card__head">
+          <span class="plate-index">EQ. 03</span>
           <span class="plate-title">Arm &amp; Hand Kinematics</span>
           <span class="plate-status ${h || p.detected ? 'is-celadon' : ''}">${
             h ? h.handedness.toUpperCase() : p.detected ? 'ARMS' : 'IDLE'
@@ -135,7 +156,7 @@ export class KatexInspector {
 
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">EQ. 03</span>
+          <span class="plate-index">EQ. 04</span>
           <span class="plate-title">3D Head Pose &amp; Golden Proportion</span>
           <span class="plate-status">${f.detected ? 'SO(3)' : 'IDLE'}</span>
         </header>
@@ -153,47 +174,44 @@ export class KatexInspector {
 
       <section class="plate-card">
         <header class="plate-card__head">
-          <span class="plate-index">EQ. 04</span>
-          <span class="plate-title">Optical Flow Kinetic Field</span>
-          <span class="plate-status">${frame.motion.activeCells} CELLS</span>
+          <span class="plate-index">EQ. 05</span>
+          <span class="plate-title">Entity Census &amp; Proportions</span>
+          <span class="plate-status is-celadon">${
+            frame.counts.humans + frame.counts.objects + frame.counts.animals
+          } TOTAL</span>
         </header>
-        <div class="tex-block">${motionFormula}</div>
-      </section>
-
-      ${
-        frame.objects.length > 0
-          ? `<section class="plate-card">
-              <header class="plate-card__head">
-                <span class="plate-index">EQ. 05</span>
-                <span class="plate-title">Scene Object Proportions</span>
-                <span class="plate-status is-celadon">${frame.objects.length} LOCKED</span>
-              </header>
-              <div class="object-list">
-                ${frame.objects
-                  .map((o) => {
-                    const rw = o.box.w * frame.videoAspect;
-                    const rh = o.box.h;
+        <div class="stat-row">
+          <div><span class="stat-label">HUMANS</span><span class="stat-val">${frame.counts.humans}</span></div>
+          <div><span class="stat-label">OBJECTS</span><span class="stat-val">${frame.counts.objects}</span></div>
+          <div><span class="stat-label">ANIMALS</span><span class="stat-val">${frame.counts.animals}</span></div>
+        </div>
+        ${
+          nonPrimaryEntities.length > 0
+            ? `<div class="object-list" style="margin-top:10px">
+                ${nonPrimaryEntities
+                  .map((e) => {
+                    const rw = e.box.w * frame.videoAspect;
+                    const rh = e.box.h;
                     const ratio = Math.max(rw, rh) / Math.max(1e-4, Math.min(rw, rh));
-                    return `<div class="object-row"><span>${o.label.toUpperCase()}</span><span class="object-row__pat">r = ${ratio.toFixed(
+                    return `<div class="object-row"><span>${e.displayName}</span><span class="object-row__pat">r = ${ratio.toFixed(
                       2
                     )} (Δφ ${Math.abs(ratio - PHI).toFixed(2)})</span></div>`;
                   })
                   .join('')}
-              </div>
-            </section>`
-          : ''
-      }
+              </div>`
+            : ''
+        }
+      </section>
     `;
   }
 
-  private renderGeometryTab(
-    container: HTMLElement,
-    frame: TelemetryFrame,
-    _state: AppState
-  ): void {
-    const entityCount =
-      (frame.face.detected ? 1 : 0) + frame.hands.length + frame.objects.length;
-    const mstEdges = Math.max(0, entityCount - 1);
+  private renderGeometryTab(container: HTMLElement, frame: TelemetryFrame): void {
+    const nonPrimary = frame.entities.filter(
+      (e) => !(e.category === 'human' && e.index === 1 && (frame.face.detected || frame.pose.detected))
+    );
+    const totalNodes =
+      (frame.face.detected ? 1 : 0) + frame.hands.length + nonPrimary.length;
+    const mstEdges = Math.max(0, totalNodes - 1);
 
     const phylloTex = renderTex(
       `r_n = c\\sqrt{n},\\quad \\theta_n = n \\cdot 137.508^{\\circ}`
@@ -202,26 +220,39 @@ export class KatexInspector {
       `\\mathcal{T}^* = \\arg\\min_{T} \\sum_{(u,v)\\in T} \\|x_u - x_v\\|_2`
     );
 
-    const objectListHtml =
-      frame.objects.length > 0
-        ? frame.objects
-            .map(
-              (o) =>
-                `<div class="object-row"><span>${o.label.toUpperCase()}</span><span class="object-row__pat">${
-                  PATTERN_LABELS[o.pattern] ?? o.pattern
-                }</span></div>`
-            )
-            .join('')
-        : `<p class="plate-caption">Hold a phone, cup, bottle, book, or plant in frame to inscribe its specific natural geometric pattern.</p>`;
+    const rows: string[] = [];
+    if (frame.face.detected || frame.pose.detected) {
+      rows.push(
+        `<div class="object-row"><span>HUMAN 1</span><span class="object-row__pat">Golden Spiral + Flower of Life</span></div>`
+      );
+    }
+    for (const e of nonPrimary) {
+      rows.push(
+        `<div class="object-row"><span>${e.displayName}</span><span class="object-row__pat">${
+          PATTERN_LABELS[e.pattern] ?? e.pattern
+        }</span></div>`
+      );
+    }
 
     container.innerHTML = `
       <section class="plate-card">
         <header class="plate-card__head">
           <span class="plate-index">GEO. 01</span>
-          <span class="plate-title">Detected Object Patterns</span>
-          <span class="plate-status is-celadon">${frame.objects.length} OBJECTS</span>
+          <span class="plate-title">Scene Entity Patterns</span>
+          <span class="plate-status is-celadon">${
+            frame.counts.humans + frame.counts.objects + frame.counts.animals
+          } LOCKED</span>
         </header>
-        <div class="object-list">${objectListHtml}</div>
+        <div class="stat-row" style="margin-bottom:10px">
+          <div><span class="stat-label">HUMANS</span><span class="stat-val">${frame.counts.humans}</span></div>
+          <div><span class="stat-label">OBJECTS</span><span class="stat-val">${frame.counts.objects}</span></div>
+          <div><span class="stat-label">ANIMALS</span><span class="stat-val">${frame.counts.animals}</span></div>
+        </div>
+        <div class="object-list">${
+          rows.length > 0
+            ? rows.join('')
+            : '<p class="plate-caption">Step into frame or hold an object to project its geometric pattern.</p>'
+        }</div>
       </section>
 
       <section class="plate-card">
@@ -231,7 +262,7 @@ export class KatexInspector {
           <span class="plate-status">${mstEdges} CHORDS</span>
         </header>
         <div class="tex-block">${mstTex}</div>
-        <p class="plate-caption">Connects your face, hands, and every detected room object with the minimal non-crossing spanning tree.</p>
+        <p class="plate-caption">Connects HUMAN 1, hands, and all OBJECT / ANIMAL entities with the minimal non-crossing spanning tree.</p>
       </section>
 
       <section class="plate-card">

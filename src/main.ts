@@ -13,9 +13,9 @@ const state: AppState = {
   showGrid: true,
   mirrorVideo: true,
   geometryLayers: {
+    bodyPatterns: true,
     objectPatterns: true,
     constellation: true,
-    delaunay: true,
     goldenSpiral: true,
     vectorField: false,
     handTrails: true,
@@ -91,11 +91,11 @@ function mountLayout() {
             <h1 class="calibration-plate__title">Observe the mathematics of your own motion.</h1>
             <p class="calibration-plate__desc">
               Axioma requests your laptop camera solely for local WebAssembly &amp; WebGL inference.
-              Face, hands, arms, and surrounding objects are analyzed locally on your machine.
+              Humans, objects, animals, expressions, and geometry are analyzed 100% locally.
             </p>
             <div class="calibration-plate__specs">
-              <div><span class="spec-key">BODY &amp; FACE</span><span class="spec-val">478 + 33 + 42 pts</span></div>
-              <div><span class="spec-key">SCENE</span><span class="spec-val">Object Patterns</span></div>
+              <div><span class="spec-key">BIOMETRICS</span><span class="spec-val">Face + Tongue + Arms</span></div>
+              <div><span class="spec-key">CENSUS</span><span class="spec-val">Humans · Objects · Animals</span></div>
               <div><span class="spec-key">PRIVACY</span><span class="spec-val">100% Local</span></div>
             </div>
             <button id="init-camera-btn" class="btn-primary" type="button">
@@ -132,14 +132,14 @@ function renderSubbar(subbar: HTMLElement): void {
   if (state.activeTab === 'equations') {
     subbar.innerHTML = `
       <button class="chip-toggle ${state.showGrid ? 'is-on' : ''}" data-action="toggle-grid">Drafting Grid</button>
-      <button class="chip-toggle" data-action="reset-blinks">Reset Blink Counter</button>
+      <button class="chip-toggle" data-action="reset-blinks">Reset Counters</button>
     `;
   } else if (state.activeTab === 'geometry') {
     const g = state.geometryLayers;
     subbar.innerHTML = `
-      <button class="chip-toggle chip-toggle--accent ${g.objectPatterns ? 'is-on' : ''}" data-geo="objectPatterns">Object Patterns</button>
+      <button class="chip-toggle chip-toggle--accent ${g.bodyPatterns ? 'is-on' : ''}" data-geo="bodyPatterns">Body Patterns</button>
+      <button class="chip-toggle chip-toggle--accent ${g.objectPatterns ? 'is-on' : ''}" data-geo="objectPatterns">Entity Patterns</button>
       <button class="chip-toggle chip-toggle--accent ${g.constellation ? 'is-on' : ''}" data-geo="constellation">Constellation</button>
-      <button class="chip-toggle ${g.delaunay ? 'is-on' : ''}" data-geo="delaunay">Delaunay</button>
       <button class="chip-toggle chip-toggle--accent ${g.goldenSpiral ? 'is-on' : ''}" data-geo="goldenSpiral">Golden Spiral φ</button>
       <button class="chip-toggle ${g.vectorField ? 'is-on' : ''}" data-geo="vectorField">Vector Field</button>
       <button class="chip-toggle ${g.handTrails ? 'is-on' : ''}" data-geo="handTrails">Trails</button>
@@ -243,10 +243,11 @@ function bootstrap(): void {
     timestamp: lastFrameMs,
     fps: 60,
     videoAspect: 16 / 9,
-    face: metrics.updateFace(undefined, undefined, lastFrameMs, 16 / 9),
+    face: metrics.updateFace(undefined, undefined, {}, lastFrameMs, 16 / 9),
     hands: [],
     pose: metrics.updatePose(undefined, 16 / 9),
-    objects: [],
+    entities: [],
+    counts: { humans: 0, objects: 0, animals: 0 },
     motion: { kineticEnergy: 0, dominantAngleDeg: 0, activeCells: 0, vectors: [] },
   };
 
@@ -270,18 +271,17 @@ function bootstrap(): void {
         ? ui.video.videoWidth / ui.video.videoHeight
         : 16 / 9;
 
-    const detectObjects =
-      state.activeTab === 'equations' ||
-      (state.activeTab === 'geometry' &&
-        (state.geometryLayers.objectPatterns || state.geometryLayers.constellation));
+    const detectEntities =
+      state.activeTab === 'equations' || state.activeTab === 'geometry';
 
-    const vision = tracker.detect(ui.video, nowMs, state.mirrorVideo, detectObjects);
+    const vision = tracker.detect(ui.video, nowMs, state.mirrorVideo, detectEntities);
     const motion = opticalFlow.compute(ui.video, state.mirrorVideo);
 
     if (vision) {
       const face = metrics.updateFace(
         vision.faceLandmarks,
         vision.faceMatrix,
+        vision.blendshapes,
         nowMs,
         videoAspect,
         (leftEye, rightEye) => {
@@ -304,7 +304,8 @@ function bootstrap(): void {
         face,
         hands,
         pose,
-        objects: vision.objects,
+        entities: vision.entities,
+        counts: vision.counts,
         motion,
       };
     } else {

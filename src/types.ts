@@ -32,10 +32,10 @@ export interface HandMetrics {
   palmCenter: Vec2;
   indexTip: Vec2;
   thumbTip: Vec2;
-  pinchDistance: number;       // aspect-corrected normalized distance
-  velocity: number;            // normalized units/sec
-  acceleration: number;        // normalized units/sec^2
-  indexJointAngleDeg: number;  // degrees via dot product
+  pinchDistance: number;
+  velocity: number;
+  acceleration: number;
+  indexJointAngleDeg: number;
   landmarks: Vec3[];
 }
 
@@ -44,8 +44,10 @@ export interface ArmPoseMetrics {
   leftElbowAngleDeg: number | null;
   rightElbowAngleDeg: number | null;
   shoulderTiltDeg: number;
-  landmarks: Vec3[];           // 33 MediaPipe Pose landmarks
+  landmarks: Vec3[];
 }
+
+export type EntityCategory = 'human' | 'object' | 'animal';
 
 export type ObjectPatternKind =
   | 'golden-grid'
@@ -54,13 +56,34 @@ export type ObjectPatternKind =
   | 'platonic'
   | 'vesica';
 
-export interface DetectedSceneObject {
+export interface DetectedEntity {
   id: string;
-  label: string;
+  category: EntityCategory;
+  index: number;               // 1-based index within category
+  displayName: string;         // e.g. "OBJECT 1", "HUMAN 1", "ANIMAL 1"
   score: number;
-  /** Normalized 0..1 box in mirrored video space */
   box: { x: number; y: number; w: number; h: number };
   pattern: ObjectPatternKind;
+}
+
+export interface EntityCounts {
+  humans: number;
+  objects: number;
+  animals: number;
+}
+
+export interface MouthMetrics {
+  mar: number;                 // aspect-corrected Mouth Aspect Ratio
+  jawOpen: number;             // 0..1 blendshape
+  tongueOut: number;           // 0..1 blendshape
+  isMouthOpen: boolean;
+  isTongueOut: boolean;
+  tongueCount: number;
+  mouthCenter: Vec2;
+  upperLip: Vec2;
+  lowerLip: Vec2;
+  leftCorner: Vec2;
+  rightCorner: Vec2;
 }
 
 export interface FaceMetrics {
@@ -75,16 +98,17 @@ export interface FaceMetrics {
   pitchDeg: number;
   yawDeg: number;
   rollDeg: number;
-  goldenRatioScore: number;    // aspect-corrected ratio (target phi = 1.618)
-  goldenRatioDelta: number;    // |ratio - phi|
+  goldenRatioScore: number;
+  goldenRatioDelta: number;
   leftEyeCenter: Vec2;
   rightEyeCenter: Vec2;
   faceBounds: { x: number; y: number; w: number; h: number } | null;
+  mouth: MouthMetrics;
   landmarks: Vec3[];
 }
 
 export interface FlowVector {
-  x: number;   // normalized 0..1 in video space
+  x: number;
   y: number;
   vx: number;
   vy: number;
@@ -92,7 +116,7 @@ export interface FlowVector {
 }
 
 export interface MotionMetrics {
-  kineticEnergy: number;       // normalized 0..100
+  kineticEnergy: number;
   dominantAngleDeg: number;
   activeCells: number;
   vectors: FlowVector[];
@@ -105,14 +129,15 @@ export interface TelemetryFrame {
   face: FaceMetrics;
   hands: HandMetrics[];
   pose: ArmPoseMetrics;
-  objects: DetectedSceneObject[];
+  entities: DetectedEntity[];
+  counts: EntityCounts;
   motion: MotionMetrics;
 }
 
 export interface GeometryLayerOptions {
+  bodyPatterns: boolean;
   objectPatterns: boolean;
   constellation: boolean;
-  delaunay: boolean;
   goldenSpiral: boolean;
   vectorField: boolean;
   handTrails: boolean;
@@ -131,7 +156,7 @@ export interface PlaygroundState {
 
 export interface AppState {
   activeTab: TabId;
-  cameraOpacity: number;       // 0..1
+  cameraOpacity: number;
   pureGeometry: boolean;
   showGrid: boolean;
   mirrorVideo: boolean;
