@@ -9,13 +9,15 @@ export interface EpicycleTerm {
 }
 
 /**
- * Resamples a 2D polyline to N evenly spaced points, returning both the
- * centroid (for exact multi-stroke spatial placement) and centered offsets.
+ * Resamples a 2D polyline to evenly spaced points with exact open/closed detection:
+ * - Open strokes (letters, signatures, open curves) use mirror-closed (ping-pong)
+ *   parameterization so start == end with zero jump discontinuity and zero Gibbs ringing!
+ * - Closed shapes (hearts, stars, circles) wrap cleanly around 0 -> 2pi.
  */
 export function resampleWithCenter(
   points: Vec2[],
-  targetCount = 72
-): { center: Vec2; centered: Vec2[] } | null {
+  targetCount = 88
+): { center: Vec2; centered: Vec2[]; isOpen: boolean; forwardSteps: number } | null {
   if (points.length < 4) return null;
 
   const dists: number[] = [0];
@@ -28,33 +30,46 @@ export function resampleWithCenter(
   }
   if (total < 1e-4) return null;
 
-  const resampled: Vec2[] = [];
+  const first = points[0];
+  const last = points[points.length - 1];
+  const endGap = Math.hypot(last.x - first.x, last.y - first.y);
+  const isOpen = endGap > total * 0.09;
+
+  const forward: Vec2[] = [];
   let seg = 0;
+  const denom = Math.max(1, isOpen ? targetCount - 1 : targetCount);
   for (let k = 0; k < targetCount; k++) {
-    const targetDist = (k / targetCount) * total;
+    const targetDist = (k / denom) * total;
     while (seg < dists.length - 2 && dists[seg + 1] < targetDist) {
       seg++;
     }
     const segLen = Math.max(1e-6, dists[seg + 1] - dists[seg]);
-    const t = (targetDist - dists[seg]) / segLen;
-    resampled.push({
+    const t = Math.max(0, Math.min(1, (targetDist - dists[seg]) / segLen));
+    forward.push({
       x: points[seg].x + t * (points[seg + 1].x - points[seg].x),
       y: points[seg].y + t * (points[seg + 1].y - points[seg].y),
     });
   }
 
+  // Mirror-close open strokes (p0..p_{M-1}, p_{M-2}..p1) to eliminate Gibbs jump overshoot
+  const loopPoints: Vec2[] = isOpen
+    ? [...forward, ...forward.slice(1, -1).reverse()]
+    : forward;
+
   let cx = 0;
   let cy = 0;
-  for (const p of resampled) {
+  for (const p of loopPoints) {
     cx += p.x;
     cy += p.y;
   }
-  cx /= resampled.length;
-  cy /= resampled.length;
+  cx /= loopPoints.length;
+  cy /= loopPoints.length;
 
   return {
     center: { x: cx, y: cy },
-    centered: resampled.map((p) => ({ x: p.x - cx, y: p.y - cy })),
+    centered: loopPoints.map((p) => ({ x: p.x - cx, y: p.y - cy })),
+    isOpen,
+    forwardSteps: targetCount,
   };
 }
 
