@@ -34,6 +34,48 @@ interface LivingMedallion {
   dwellMs: number;
 }
 
+interface HarmonicRipple {
+  x: number;
+  y: number;
+  bornAt: number;
+  durationMs: number;
+  maxRadius: number;
+  color: string;
+}
+
+interface InkMote {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  bornAt: number;
+  lifeMs: number;
+  color: string;
+  size: number;
+}
+
+interface ChordHandoff {
+  from: Vec2;
+  to: Vec2;
+  bornAt: number;
+  durationMs: number;
+  color: string;
+}
+
+interface EpicycleOutro {
+  bornAt: number;
+  durationMs: number;
+  center: Vec2;
+  terms: EpicycleTerm[];
+  angle: number;
+  harmonicLimit: number;
+}
+
+function easeOutCubic(t: number): number {
+  const u = 1 - Math.max(0, Math.min(1, t));
+  return 1 - u * u * u;
+}
+
 export class PlaygroundLayerRenderer {
   private readonly airSketch = new AirSketchEngine();
 
@@ -47,6 +89,13 @@ export class PlaygroundLayerRenderer {
   private activeSolvedIdx = 0;
   private solvedStep = 0;
 
+  // Kinetic Fourier Animation States (Ignition Bloom, Chord Handoff, Calligraphic Motes, Retract Outro)
+  private strokeBloomStartMs = 0;
+  private ripples: HarmonicRipple[] = [];
+  private inkMotes: InkMote[] = [];
+  private chordHandoff: ChordHandoff | null = null;
+  private singleOutro: EpicycleOutro | null = null;
+
   // Living on-camera spatial medallion state (Multi-Stroke mode: 0.5s hold for Start/Stop & Eraser)
   private hoveredId: LivingMedallion['id'] | null = null;
   private hoverStartMs = 0;
@@ -56,7 +105,7 @@ export class PlaygroundLayerRenderer {
     'toggle-eraser': 1,
     'clear-sketch': 1,
   };
-  private readonly fourierDwellMs = 500; // Exact 0.5-second hold
+  private readonly fourierDwellMs = 500;
   private readonly eraserDwellMs = 500;
   private readonly clearDwellMs = 800;
   private readonly cooldownMs = 900;
@@ -74,19 +123,24 @@ export class PlaygroundLayerRenderer {
     this.activeSolvedIdx = 0;
     this.solvedStep = 0;
     this.hoveredId = null;
+    this.ripples = [];
+    this.inkMotes = [];
+    this.chordHandoff = null;
+    this.singleOutro = null;
     this.airSketch.reset();
   }
 
   public toggleFourierPlayback(state: PlaygroundState): void {
     if (state.sketchPlaying) {
       state.sketchPlaying = false;
+      this.chordHandoff = null;
       return;
     }
     state.eraserActive = false;
-    this.solveDrawnStrokes(state);
+    this.solveDrawnStrokes(state, performance.now());
   }
 
-  private solveDrawnStrokes(state: PlaygroundState): void {
+  private solveDrawnStrokes(state: PlaygroundState, nowMs: number): void {
     const valid = this.drawnStrokes.filter((s) => s.points.length >= 5);
     if (valid.length === 0) {
       state.sketchPlaying = false;
@@ -95,6 +149,10 @@ export class PlaygroundLayerRenderer {
 
     this.solvedStrokes = [];
     this.singleCompletedTrace = null;
+    this.singleOutro = null;
+    this.chordHandoff = null;
+    this.inkMotes = [];
+
     for (const raw of valid) {
       const smoothed = this.airSketch.smoothStrokeForFourier(raw.points, 2);
       const sampleCount = Math.max(64, Math.min(128, Math.round(smoothed.length * 1.1)));
@@ -112,6 +170,7 @@ export class PlaygroundLayerRenderer {
     if (this.solvedStrokes.length > 0) {
       this.activeSolvedIdx = 0;
       this.solvedStep = 0;
+      this.strokeBloomStartMs = nowMs;
       state.sketchPlaying = true;
     }
   }
@@ -149,11 +208,6 @@ export class PlaygroundLayerRenderer {
     }
   }
 
-  /**
-   * Angle-invariant Air-Writing + Living Kinetic Medallion Controls:
-   * - Single Stroke: clean viewport, auto-runs Fourier on pen lift, auto-ends after 1 pass.
-   * - Multi Stroke: 3 living kinetic astrolabe medallions on camera (START/STOP 0.5s, ERASER 0.5s, CLEAR 0.8s).
-   */
   private renderFourierSketchMode(
     ctx: CanvasRenderingContext2D,
     w: number,
@@ -166,7 +220,6 @@ export class PlaygroundLayerRenderer {
     const isMulti = state.sketchMode === 'multi';
     const primaryHand = frame.hands[0];
 
-    // Define Living Kinetic Medallions (Multi-Stroke ONLY)
     const medallions: LivingMedallion[] = [];
     if (isMulti) {
       const cx = w - 62;
@@ -199,7 +252,6 @@ export class PlaygroundLayerRenderer {
       );
     }
 
-    // Preliminary circular hit-test using raw index tip so touching a medallion never draws ink
     const rawIndexScreen = primaryHand
       ? {
           x: vp.dx + primaryHand.indexTip.x * vp.drawW,
@@ -263,13 +315,12 @@ export class PlaygroundLayerRenderer {
       this.hoveredId = null;
     }
 
-    // 2. Multi-Stroke Eraser OR Air-Writing State Machine
+    // 2. Multi-Stroke Real-Life Partial Eraser OR Air-Writing State Machine
     const isErasing = isMulti && state.eraserActive && !overAnyButton && !state.sketchPlaying;
 
     if (isErasing && fingerPt) {
       state.isDrawingStroke = false;
       this.activeStroke = [];
-      // Real-life partial eraser: removes ONLY the portion under the fingertip ring and splits cleanly
       if (pen.isDrawing) {
         this.erasePortionAt(fingerPt, 22, vp);
         state.sketchStrokeCount = this.drawnStrokes.length;
@@ -282,6 +333,7 @@ export class PlaygroundLayerRenderer {
           this.drawnStrokes = [];
           this.solvedStrokes = [];
           this.singleCompletedTrace = null;
+          this.singleOutro = null;
           state.sketchPlaying = false;
         }
         this.activeStroke = [];
@@ -301,7 +353,18 @@ export class PlaygroundLayerRenderer {
           state.sketchStrokeCount = this.drawnStrokes.length;
 
           if (!isMulti) {
-            this.solveDrawnStrokes(state);
+            this.solveDrawnStrokes(state, nowMs);
+            const first = this.solvedStrokes[0];
+            if (first) {
+              this.spawnRipple(
+                vp.dx + first.center.x * vp.drawW,
+                vp.dy + first.center.y * vp.drawH,
+                nowMs,
+                480,
+                52,
+                OCHRE
+              );
+            }
           }
         } else {
           this.activeStroke = [];
@@ -311,19 +374,26 @@ export class PlaygroundLayerRenderer {
 
     // 3. Render Canvas Content
     if (state.sketchPlaying && this.solvedStrokes.length > 0) {
-      this.drawSolvedMultiStrokeFourier(ctx, vp, state);
+      this.drawSolvedMultiStrokeFourier(ctx, vp, state, nowMs);
     } else if (!isMulti && this.singleCompletedTrace && this.singleCompletedTrace.points.length > 1) {
       this.drawCompletedSingleTrace(ctx);
+      if (this.singleOutro) {
+        this.drawRetractingOutro(ctx, vp, nowMs);
+      }
     } else {
       this.drawRecordedStrokes(ctx, vp, state.sketchColor);
     }
+
+    // Render ambient harmonic ripples & calligraphic ink motes
+    this.drawHarmonicRipples(ctx, nowMs);
+    this.drawInkMotes(ctx, nowMs);
 
     // 4. Render Living Kinetic Astrolabe Medallions (Multi-Stroke ONLY)
     if (isMulti) {
       this.drawLivingMedallions(ctx, medallions, state, nowMs, dwellProgress);
     }
 
-    // 5. Render Precision Fingertip Cursor (Air-Pen or Real-Life Eraser Aperture)
+    // 5. Render Precision Fingertip Cursor
     if (fingerPt) {
       this.drawFingertipCursor(
         ctx,
@@ -345,7 +415,7 @@ export class PlaygroundLayerRenderer {
       statusText = state.isDrawingStroke
         ? '● AIR-WRITING — OPEN HAND (2+ FINGERS) TO AUTO-RUN FOURIER'
         : state.sketchPlaying
-          ? 'FOURIER RECONSTRUCTION RUNNING — AUTO-STOPS ON COMPLETION'
+          ? 'FOURIER HARMONICS UNFOLDING — AUTO-STOPS ON COMPLETION'
           : this.singleCompletedTrace
             ? 'FOURIER COMPLETE — POINT 1 FINGER TO WRITE A NEW SHAPE'
             : 'SINGLE-STROKE READY — POINT 1 FINGER (OR PINCH) TO WRITE';
@@ -378,11 +448,87 @@ export class PlaygroundLayerRenderer {
     ctx.restore();
   }
 
-  /**
-   * Real-life partial stroke eraser:
-   * Subdivides long segments for pixel-accurate edges, deletes only points inside
-   * the fingertip eraser circle, and splits surviving portions into clean independent strokes.
-   */
+  private spawnRipple(
+    x: number,
+    y: number,
+    nowMs: number,
+    durationMs: number,
+    maxRadius: number,
+    color: string
+  ): void {
+    this.ripples.push({ x, y, bornAt: nowMs, durationMs, maxRadius, color });
+  }
+
+  private spawnInkMote(x: number, y: number, dx: number, dy: number, nowMs: number, color: string): void {
+    if (this.inkMotes.length > 34) return;
+    const mag = Math.max(0.5, Math.hypot(dx, dy));
+    // Subtle drift perpendicular/trailing along tangent (refined calligraphy dust, never loud sparks)
+    const nx = -dy / mag;
+    const ny = dx / mag;
+    const side = Math.random() > 0.5 ? 1 : -1;
+    const drift = (0.35 + Math.random() * 0.55) * side;
+    this.inkMotes.push({
+      x,
+      y,
+      vx: nx * drift - (dx / mag) * 0.35,
+      vy: ny * drift - (dy / mag) * 0.35,
+      bornAt: nowMs,
+      lifeMs: 280 + Math.random() * 140,
+      color,
+      size: 1.1 + Math.random() * 1.1,
+    });
+  }
+
+  private drawHarmonicRipples(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    this.ripples = this.ripples.filter((r) => nowMs - r.bornAt < r.durationMs);
+    if (this.ripples.length === 0) return;
+
+    ctx.save();
+    for (const r of this.ripples) {
+      const p = (nowMs - r.bornAt) / r.durationMs;
+      const ease = easeOutCubic(p);
+      const radius = 6 + ease * r.maxRadius;
+      const alpha = (1 - p) * 0.72;
+
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner golden-ratio echo ring
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.strokeStyle = IVORY;
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, radius * 0.618, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawInkMotes(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    this.inkMotes = this.inkMotes.filter((m) => nowMs - m.bornAt < m.lifeMs);
+    if (this.inkMotes.length === 0) return;
+
+    ctx.save();
+    for (const m of this.inkMotes) {
+      const p = (nowMs - m.bornAt) / m.lifeMs;
+      m.x += m.vx;
+      m.y += m.vy;
+      m.vx *= 0.94;
+      m.vy *= 0.94;
+
+      ctx.globalAlpha = (1 - p) * 0.72;
+      ctx.fillStyle = m.color;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.size * (1 - p * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   private erasePortionAt(fingerPt: Vec2, radiusPx: number, vp: VideoViewport): void {
     const nextStrokes: ColoredStroke[] = [];
     const maxStepPx = 5.5;
@@ -482,27 +628,175 @@ export class PlaygroundLayerRenderer {
     ctx.restore();
   }
 
+  /**
+   * Graceful epicycle retraction outro when Single-Stroke finishes its 1 pass.
+   */
+  private drawRetractingOutro(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    nowMs: number
+  ): void {
+    if (!this.singleOutro) return;
+    const p = (nowMs - this.singleOutro.bornAt) / this.singleOutro.durationMs;
+    if (p >= 1) {
+      this.singleOutro = null;
+      return;
+    }
+
+    const scale = 1 - easeOutCubic(p);
+    const alpha = 1 - p;
+    this.drawHorologyEpicycleChain(
+      ctx,
+      vp,
+      this.singleOutro.center,
+      this.singleOutro.terms,
+      this.singleOutro.angle,
+      this.singleOutro.harmonicLimit,
+      scale,
+      alpha,
+      nowMs
+    );
+  }
+
+  /**
+   * Watchmaker Horology Epicycle Chain:
+   * - Top 3 harmonics render as astrolabe rings with cardinal degree ticks & vernier arcs.
+   * - Finer harmonics taper in weight & opacity for crisp editorial hierarchy.
+   * - Brass pivot jewels connect every joint along the articulated linkage.
+   */
+  private drawHorologyEpicycleChain(
+    ctx: CanvasRenderingContext2D,
+    vp: VideoViewport,
+    center: Vec2,
+    terms: EpicycleTerm[],
+    tAngle: number,
+    harmonicLimit: number,
+    bloomScale: number,
+    opacityMul: number,
+    nowMs: number
+  ): Vec2 {
+    let x = vp.dx + center.x * vp.drawW;
+    let y = vp.dy + center.y * vp.drawH;
+    const tSec = nowMs * 0.001;
+
+    ctx.save();
+    // Anchor centroid jewel
+    ctx.globalAlpha = 0.78 * opacityMul;
+    ctx.strokeStyle = OCHRE;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(x, y, 4.2 * bloomScale, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (let i = 0; i < harmonicLimit; i++) {
+      const term = terms[i];
+      const prevX = x;
+      const prevY = y;
+      const angle = term.freq * tAngle + term.phase;
+      const rx = term.amp * vp.drawW * bloomScale;
+      const ry = term.amp * vp.drawH * bloomScale;
+      x += rx * Math.cos(angle);
+      y += ry * Math.sin(angle);
+
+      const rVis = (Math.abs(rx) + Math.abs(ry)) * 0.5;
+      if (rVis <= 1.6) continue;
+
+      const isPrimary = i < 3;
+      const depthFade = Math.max(0.22, 1 - i / Math.max(8, harmonicLimit * 0.72));
+
+      // Orbit ring
+      ctx.globalAlpha = (isPrimary ? 0.34 : 0.2 * depthFade) * opacityMul;
+      ctx.strokeStyle = isPrimary ? IVORY : 'rgba(239, 236, 228, 0.85)';
+      ctx.lineWidth = isPrimary ? 0.9 : 0.6;
+      ctx.beginPath();
+      ctx.ellipse(prevX, prevY, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Horological vernier arc + cardinal degree ticks on the top 3 primary harmonics
+      if (isPrimary && rVis > 14) {
+        ctx.globalAlpha = 0.56 * opacityMul;
+        ctx.strokeStyle = OCHRE;
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.ellipse(
+          prevX,
+          prevY,
+          Math.abs(rx),
+          Math.abs(ry),
+          0,
+          angle - 0.38,
+          angle + 0.38
+        );
+        ctx.stroke();
+
+        // 4 subtle cardinal ticks
+        ctx.globalAlpha = 0.32 * opacityMul;
+        ctx.lineWidth = 0.75;
+        for (let k = 0; k < 4; k++) {
+          const ta = (k * Math.PI) / 2 + tSec * 0.15 * (i % 2 === 0 ? 1 : -1);
+          const cosT = Math.cos(ta);
+          const sinT = Math.sin(ta);
+          ctx.beginPath();
+          ctx.moveTo(prevX + cosT * Math.abs(rx) * 0.91, prevY + sinT * Math.abs(ry) * 0.91);
+          ctx.lineTo(prevX + cosT * Math.abs(rx), prevY + sinT * Math.abs(ry));
+          ctx.stroke();
+        }
+      }
+
+      // Articulated brass linkage arm
+      ctx.globalAlpha = (isPrimary ? 0.82 : 0.52 * depthFade) * opacityMul;
+      ctx.strokeStyle = isPrimary ? OCHRE : IVORY;
+      ctx.lineWidth = isPrimary ? 1.15 : 0.75;
+      ctx.beginPath();
+      ctx.moveTo(prevX, prevY);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      // Tiny pivot jewel on primary joints
+      if (isPrimary) {
+        ctx.globalAlpha = 0.85 * opacityMul;
+        ctx.fillStyle = '#0C0D0E';
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = OCHRE;
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+    return { x, y };
+  }
+
   private drawSolvedMultiStrokeFourier(
     ctx: CanvasRenderingContext2D,
     vp: VideoViewport,
-    state: PlaygroundState
+    state: PlaygroundState,
+    nowMs: number
   ): void {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
+    // 1. Delicate dashed drafting-blueprint ghost of original hand strokes
+    ctx.save();
+    ctx.setLineDash([4, 5]);
     for (const stroke of this.drawnStrokes) {
       this.airSketch.drawSmoothStroke(
         ctx,
         stroke.points,
         vp,
-        'rgba(239, 236, 228, 0.14)',
-        1.0,
+        'rgba(239, 236, 228, 0.15)',
+        0.95,
         'rgba(0, 0, 0, 0)'
       );
     }
+    ctx.restore();
 
-    for (const st of this.solvedStrokes) {
+    // 2. Render reconstructed traces with wet-ink leading sheen
+    for (let s = 0; s < this.solvedStrokes.length; s++) {
+      const st = this.solvedStrokes[s];
       if (st.trace.length < 2) continue;
 
       const buildTrace = () => {
@@ -518,73 +812,187 @@ export class PlaygroundLayerRenderer {
 
       buildTrace();
       ctx.strokeStyle = HALO;
-      ctx.lineWidth = 4.4;
+      ctx.lineWidth = 4.6;
       ctx.stroke();
 
       buildTrace();
       ctx.strokeStyle = st.color;
-      ctx.lineWidth = 2.3;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
+
+      // Fresh calligraphic ivory sheen on the leading 14 points of the active stroke
+      if (s === this.activeSolvedIdx && st.trace.length > 3) {
+        const tailLen = Math.min(14, st.trace.length - 1);
+        const startIdx = st.trace.length - 1 - tailLen;
+        for (let i = startIdx; i < st.trace.length - 1; i++) {
+          const frac = (i - startIdx) / tailLen;
+          ctx.strokeStyle = IVORY;
+          ctx.globalAlpha = frac * 0.72;
+          ctx.lineWidth = 0.8 + frac * 1.1;
+          ctx.beginPath();
+          ctx.moveTo(st.trace[i].x, st.trace[i].y);
+          ctx.lineTo(st.trace[i + 1].x, st.trace[i + 1].y);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
     }
 
+    // 3. Multi-Stroke Harmonic Chord Handoff (gliding phase bead between strokes)
+    if (this.chordHandoff) {
+      const p = (nowMs - this.chordHandoff.bornAt) / this.chordHandoff.durationMs;
+      if (p < 1) {
+        const ease = easeOutCubic(p);
+        const { from, to } = this.chordHandoff;
+        const bx = from.x + (to.x - from.x) * ease;
+        const by = from.y + (to.y - from.y) * ease;
+
+        ctx.save();
+        ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = `rgba(200, 162, 90, ${((1 - p) * 0.65).toFixed(2)})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Travelling harmonic bead
+        ctx.fillStyle = IVORY;
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = OCHRE;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(bx, by, 6.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore();
+        return;
+      } else {
+        // Handoff arrived -> ignite next stroke bloom!
+        this.spawnRipple(
+          this.chordHandoff.to.x,
+          this.chordHandoff.to.y,
+          nowMs,
+          400,
+          40,
+          OCHRE
+        );
+        this.chordHandoff = null;
+        this.strokeBloomStartMs = nowMs;
+      }
+    }
+
+    // 4. Active Epicycle Chain + Ignition Bloom + Precision Drafting Nib
     const current = this.solvedStrokes[this.activeSolvedIdx];
     if (current && current.terms.length > 0) {
       const N = current.terms.length;
-      const tAngle = (this.solvedStep / N) * Math.PI * 2;
       const harmonicLimit = Math.min(state.epicycleHarmonics, N);
+      const bloomRaw = (nowMs - this.strokeBloomStartMs) / 300;
+      const isBlooming = bloomRaw < 1;
+      const bloomScale = isBlooming ? easeOutCubic(bloomRaw) : 1;
 
-      let x = vp.dx + current.center.x * vp.drawW;
-      let y = vp.dy + current.center.y * vp.drawH;
+      const tAngle = (this.solvedStep / N) * Math.PI * 2;
+      const tip = this.drawHorologyEpicycleChain(
+        ctx,
+        vp,
+        current.center,
+        current.terms,
+        tAngle,
+        harmonicLimit,
+        bloomScale,
+        1,
+        nowMs
+      );
 
-      for (let i = 0; i < harmonicLimit; i++) {
-        const term = current.terms[i];
-        const prevX = x;
-        const prevY = y;
-        const angle = term.freq * tAngle + term.phase;
-        const rx = term.amp * vp.drawW;
-        const ry = term.amp * vp.drawH;
-        x += rx * Math.cos(angle);
-        y += ry * Math.sin(angle);
+      // Only record trace & advance phase once the 300ms ignition bloom settles (>0.82)
+      if (!isBlooming || bloomRaw > 0.82) {
+        const prevTip = current.trace[current.trace.length - 1];
+        current.trace.push({ x: tip.x, y: tip.y });
 
-        const rVis = (rx + ry) * 0.5;
-        if (rVis > 1.8) {
-          ctx.strokeStyle = 'rgba(239, 236, 228, 0.24)';
-          ctx.lineWidth = 0.75;
-          ctx.beginPath();
-          ctx.ellipse(prevX, prevY, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.strokeStyle = 'rgba(200, 162, 90, 0.65)';
-          ctx.lineWidth = 0.9;
-          ctx.beginPath();
-          ctx.moveTo(prevX, prevY);
-          ctx.lineTo(x, y);
-          ctx.stroke();
+        if (prevTip) {
+          const dx = tip.x - prevTip.x;
+          const dy = tip.y - prevTip.y;
+          const speed = Math.hypot(dx, dy);
+          // Emit delicate calligraphy dust motes on graceful motion
+          if (speed > 2.2 && this.solvedStep % 2 === 0) {
+            this.spawnInkMote(tip.x, tip.y, dx, dy, nowMs, current.color);
+          }
         }
-      }
 
-      current.trace.push({ x, y });
+        // Precision rotating 4-point compass drafting nib at the pen tip
+        ctx.save();
+        ctx.translate(tip.x, tip.y);
+        ctx.rotate(nowMs * 0.004);
+        ctx.strokeStyle = IVORY;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(-7.5, 0);
+        ctx.lineTo(-3.2, 0);
+        ctx.moveTo(3.2, 0);
+        ctx.lineTo(7.5, 0);
+        ctx.moveTo(0, -7.5);
+        ctx.lineTo(0, -3.2);
+        ctx.moveTo(0, 3.2);
+        ctx.lineTo(0, 7.5);
+        ctx.stroke();
 
-      ctx.fillStyle = current.color;
-      ctx.beginPath();
-      ctx.arc(x, y, 4.4, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.fillStyle = current.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = IVORY;
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.restore();
 
-      this.solvedStep += 1;
-      if (this.solvedStep >= N) {
-        if (state.sketchMode === 'single') {
-          this.singleCompletedTrace = {
-            points: current.trace.slice(),
-            color: current.color,
-          };
-          this.solvedStep = 0;
-          state.sketchPlaying = false;
-        } else {
-          this.solvedStep = 0;
-          this.activeSolvedIdx += 1;
-          if (this.activeSolvedIdx >= this.solvedStrokes.length) {
-            this.activeSolvedIdx = 0;
-            for (const st of this.solvedStrokes) st.trace = [];
+        this.solvedStep += 1;
+        if (this.solvedStep >= N) {
+          // Completion seal ripple at the stroke's closing point
+          this.spawnRipple(tip.x, tip.y, nowMs, 480, 34, current.color);
+
+          if (state.sketchMode === 'single') {
+            this.singleCompletedTrace = {
+              points: current.trace.slice(),
+              color: current.color,
+            };
+            // Smoothly retract & dissolve the epicycles over 420ms
+            this.singleOutro = {
+              bornAt: nowMs,
+              durationMs: 420,
+              center: current.center,
+              terms: current.terms,
+              angle: tAngle,
+              harmonicLimit,
+            };
+            this.solvedStep = 0;
+            state.sketchPlaying = false;
+          } else {
+            this.solvedStep = 0;
+            const prevEnd = { x: tip.x, y: tip.y };
+            this.activeSolvedIdx += 1;
+            if (this.activeSolvedIdx >= this.solvedStrokes.length) {
+              this.activeSolvedIdx = 0;
+              for (const st of this.solvedStrokes) st.trace = [];
+            }
+            const nextStroke = this.solvedStrokes[this.activeSolvedIdx];
+            if (nextStroke && this.solvedStrokes.length > 1) {
+              this.chordHandoff = {
+                from: prevEnd,
+                to: {
+                  x: vp.dx + nextStroke.center.x * vp.drawW,
+                  y: vp.dy + nextStroke.center.y * vp.drawH,
+                },
+                bornAt: nowMs,
+                durationMs: 220,
+                color: nextStroke.color,
+              };
+            } else {
+              this.strokeBloomStartMs = nowMs;
+            }
           }
         }
       }
@@ -593,11 +1001,6 @@ export class PlaygroundLayerRenderer {
     ctx.restore();
   }
 
-  /**
-   * Living Kinetic Astrolabe Medallions — bespoke editorial horology / mathematical art.
-   * Each control is an alive geometric mechanism (epicycle seal, iris aperture, escapement dial)
-   * with smooth hover expansion and a sweeping vernier lock arc. Zero AI slop or neon blur.
-   */
   private drawLivingMedallions(
     ctx: CanvasRenderingContext2D,
     medallions: LivingMedallion[],
@@ -616,7 +1019,6 @@ export class PlaygroundLayerRenderer {
         (m.id === 'toggle-fourier' && state.sketchPlaying) ||
         (m.id === 'toggle-eraser' && state.eraserActive);
 
-      // Smooth spring-damped scale on finger hover
       const targetScale = isHovered && !disabled ? 1.1 : 1.0;
       this.hoverScales[m.id] += (targetScale - this.hoverScales[m.id]) * 0.2;
       const scale = this.hoverScales[m.id];
@@ -625,7 +1027,6 @@ export class PlaygroundLayerRenderer {
       ctx.save();
       ctx.translate(m.cx, m.cy);
 
-      // 1. Smoked obsidian drafting disc
       ctx.fillStyle = isActive
         ? 'rgba(217, 78, 42, 0.16)'
         : 'rgba(12, 13, 14, 0.80)';
@@ -633,7 +1034,6 @@ export class PlaygroundLayerRenderer {
       ctx.arc(0, 0, R, 0, Math.PI * 2);
       ctx.fill();
 
-      // 2. Outer astronomical degree bezel with 12 breathing hairline ticks
       const tickCount = 12;
       const bezelSpin = isActive ? t * 0.45 : t * 0.12;
       ctx.strokeStyle = disabled
@@ -657,7 +1057,6 @@ export class PlaygroundLayerRenderer {
         ctx.stroke();
       }
 
-      // 3. Unique Living Kinetic Mechanism Inside Each Medallion
       const accent = disabled
         ? 'rgba(239, 236, 228, 0.26)'
         : isActive
@@ -667,14 +1066,12 @@ export class PlaygroundLayerRenderer {
             : IVORY;
 
       if (m.id === 'toggle-fourier') {
-        // LIVING HARMONIC EPICYCLE SEAL
         const speed = isHovered ? 3.2 : isActive ? 2.1 : 0.9;
         const r1 = R * 0.44;
         const r2 = R * 0.22;
         const a1 = t * speed;
         const a2 = -t * speed * 2.1;
 
-        // Primary harmonic orbit
         ctx.strokeStyle = disabled ? 'rgba(239,236,228,0.16)' : 'rgba(239,236,228,0.38)';
         ctx.lineWidth = 0.8;
         ctx.beginPath();
@@ -684,7 +1081,6 @@ export class PlaygroundLayerRenderer {
         const x1 = Math.cos(a1) * r1;
         const y1 = Math.sin(a1) * r1;
 
-        // Secondary orbiting epicycle
         ctx.strokeStyle = isActive ? CARMINE : OCHRE;
         ctx.lineWidth = 0.9;
         ctx.beginPath();
@@ -694,7 +1090,6 @@ export class PlaygroundLayerRenderer {
         const x2 = x1 + Math.cos(a2) * r2;
         const y2 = y1 + Math.sin(a2) * r2;
 
-        // Harmonic linkage arm
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.0;
         ctx.beginPath();
@@ -703,7 +1098,6 @@ export class PlaygroundLayerRenderer {
         ctx.lineTo(x2, y2);
         ctx.stroke();
 
-        // Center glyph: minimalist Play triangle or rotating Stop square
         if (state.sketchPlaying) {
           ctx.save();
           ctx.rotate(t * 0.6);
@@ -721,13 +1115,11 @@ export class PlaygroundLayerRenderer {
           ctx.fill();
         }
 
-        // Orbiting harmonic bead
         ctx.fillStyle = isActive ? IVORY : CARMINE;
         ctx.beginPath();
         ctx.arc(x2, y2, 2.2, 0, Math.PI * 2);
         ctx.fill();
       } else if (m.id === 'toggle-eraser') {
-        // LIVING 6-BLADE DRAFTING APERTURE IRIS
         const blades = 6;
         const breath = state.eraserActive
           ? 0.42 + Math.sin(t * 3.0) * 0.08
@@ -750,14 +1142,12 @@ export class PlaygroundLayerRenderer {
           ctx.stroke();
         }
 
-        // Inner aperture ring
         ctx.strokeStyle = state.eraserActive ? IVORY : CELADON;
         ctx.lineWidth = 1.0;
         ctx.beginPath();
         ctx.arc(0, 0, irisR * breath, 0, Math.PI * 2);
         ctx.stroke();
       } else {
-        // LIVING ESCAPEMENT COMPASS (CLEAR)
         const osc = Math.sin(t * 1.8) * 0.22;
         const arcR = R * (isHovered ? 0.52 - dwellProgress * 0.24 : 0.52);
 
@@ -770,7 +1160,6 @@ export class PlaygroundLayerRenderer {
         ctx.arc(0, 0, arcR, osc + Math.PI, osc + Math.PI * 1.65);
         ctx.stroke();
 
-        // Crisp 4-axis diagonal crosshair
         const arm = R * 0.3;
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.05;
@@ -782,7 +1171,6 @@ export class PlaygroundLayerRenderer {
         ctx.stroke();
       }
 
-      // 4. Sweeping Vernier Dwell Lock Arc (0 -> 360° over 0.5s)
       if (isHovered && !disabled && dwellProgress > 0) {
         ctx.strokeStyle = CARMINE;
         ctx.lineWidth = 2.6;
@@ -791,7 +1179,6 @@ export class PlaygroundLayerRenderer {
         ctx.stroke();
       }
 
-      // 5. Micro-engraved caption below medallion
       ctx.font = '600 9.5px "IBM Plex Mono", monospace';
       ctx.fillStyle = disabled ? 'rgba(239, 236, 228, 0.30)' : isActive ? CARMINE : IVORY;
       ctx.textAlign = 'center';
