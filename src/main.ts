@@ -18,7 +18,6 @@ const state: AppState = {
     objectPatterns: true,
     constellation: true,
     goldenSpiral: true,
-    vectorField: false,
     handTrails: true,
   },
   playground: {
@@ -148,7 +147,6 @@ function renderSubbar(subbar: HTMLElement): void {
       <button class="chip-toggle chip-toggle--accent ${g.objectPatterns ? 'is-on' : ''}" data-geo="objectPatterns">Entity Patterns</button>
       <button class="chip-toggle chip-toggle--accent ${g.constellation ? 'is-on' : ''}" data-geo="constellation">Constellation</button>
       <button class="chip-toggle chip-toggle--accent ${g.goldenSpiral ? 'is-on' : ''}" data-geo="goldenSpiral">Golden Spiral φ</button>
-      <button class="chip-toggle ${g.vectorField ? 'is-on' : ''}" data-geo="vectorField">Vector Field</button>
       <button class="chip-toggle ${g.handTrails ? 'is-on' : ''}" data-geo="handTrails">Trails</button>
     `;
   } else {

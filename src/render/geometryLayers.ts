@@ -72,10 +72,6 @@ export class GeometryLayerRenderer {
   ): void {
     const tSec = frame.timestamp * 0.001;
 
-    if (options.vectorField) {
-      this.drawVectorField(ctx, vp, frame);
-    }
-
     if (options.bodyPatterns) {
       this.drawBodySacredGeometry(ctx, vp, frame, tSec);
       this.drawHandSacredMandalas(ctx, vp, frame, tSec);
@@ -757,35 +753,6 @@ export class GeometryLayerRenderer {
     ctx.restore();
   }
 
-  private drawVectorField(ctx: CanvasRenderingContext2D, vp: VideoViewport, frame: TelemetryFrame): void {
-    ctx.save();
-    for (const v of frame.motion.vectors) {
-      const px = this.projX(v.x, vp);
-      const py = this.projY(v.y, vp);
-      const scale = Math.min(38, v.mag * 32);
-      const angle = Math.atan2(v.vy, v.vx);
-      const ex = px + Math.cos(angle) * scale;
-      const ey = py + Math.sin(angle) * scale;
-
-      const alpha = Math.min(0.7, 0.2 + v.mag * 0.42);
-      ctx.strokeStyle = `rgba(217, 78, 42, ${alpha.toFixed(2)})`;
-      ctx.lineWidth = 1.05;
-
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(ex, ey);
-      ctx.stroke();
-
-      const head = 4;
-      ctx.beginPath();
-      ctx.moveTo(ex, ey);
-      ctx.lineTo(ex - head * Math.cos(angle - Math.PI / 6), ey - head * Math.sin(angle - Math.PI / 6));
-      ctx.moveTo(ex, ey);
-      ctx.lineTo(ex - head * Math.cos(angle + Math.PI / 6), ey - head * Math.sin(angle + Math.PI / 6));
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
 
   private drawGoldenSpiralOverlay(
     ctx: CanvasRenderingContext2D,
