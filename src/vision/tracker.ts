@@ -22,8 +22,6 @@ export interface VisionFrameResult {
   bodyMask: HTMLCanvasElement | null;
 }
 
-export type PerformanceTier = 'high' | 'balanced' | 'lite';
-
 const WASM_CDN =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
 const FACE_MODEL_URL =
@@ -52,11 +50,10 @@ export class VisionTracker {
 
   private lastVideoTime = -1;
   private lastMonotonicTs = 0;
-  private frameCounter = 0;
   private ready = false;
   private usingCpuFallback = false;
 
-  // Offscreen downscaler for >1080p (e.g. 4K) webcams so MediaPipe WASM never chokes
+  // Offscreen downscaler ONLY for >1280px (e.g. 1080p/4K USB) cameras so MediaPipe stays fast
   private readonly inferenceCanvas: HTMLCanvasElement;
   private readonly inferenceCtx: CanvasRenderingContext2D | null;
 
@@ -160,19 +157,15 @@ export class VisionTracker {
   }
 
   /**
-   * For high-res cameras (>1280px wide, e.g. 1080p/4K USB webcams), downscales
-   * the inference input to a crisp 960px-wide canvas while the visible stage still
-   * renders the full native camera resolution. Prevents GPU upload bottlenecks on
-   * 4K cameras and boosts FPS across all hardware tiers.
+   * Passes 720p webcams directly to MediaPipe with ZERO extra canvas copy overhead.
+   * Only downscales >1280px (e.g., 1080p/4K USB) webcams to 960px for WASM inference
+   * while the visible stage renders the full native camera resolution.
    */
-  private getInferenceSource(
-    video: HTMLVideoElement,
-    tier: PerformanceTier
-  ): HTMLVideoElement | HTMLCanvasElement {
-    const maxW = tier === 'lite' ? 640 : 960;
-    if (video.videoWidth <= maxW || !this.inferenceCtx) {
+  private getInferenceSource(video: HTMLVideoElement): HTMLVideoElement | HTMLCanvasElement {
+    if (video.videoWidth <= 1280 || !this.inferenceCtx) {
       return video;
     }
+    const maxW = 960;
     const scale = maxW / video.videoWidth;
     const tw = Math.round(video.videoWidth * scale);
     const th = Math.max(1, Math.round(video.videoHeight * scale));
@@ -191,27 +184,21 @@ export class VisionTracker {
     detectEntities: boolean,
     computeBodyMask: boolean,
     highFreqHandOnly = false,
-    tier: PerformanceTier = 'high'
+    runPose = true
   ): VisionFrameResult | null {
     if (!this.ready || !this.faceLandmarker || !this.handLandmarker) return null;
     if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) return null;
     if (video.currentTime === this.lastVideoTime) return null;
     this.lastVideoTime = video.currentTime;
-    this.frameCounter++;
 
     const ts = this.nextMonotonicTimestamp(nowMs);
-    const source = this.getInferenceSource(video, tier);
+    const source = this.getInferenceSource(video);
 
     const mapPoint = (p: Vec3): Vec3 => ({
       x: mirror ? 1 - p.x : p.x,
       y: p.y,
       z: p.z,
     });
-
-    // Adaptive cadence for secondary models so Face + Hand always stay responsive
-    const poseStride = tier === 'high' ? 1 : tier === 'balanced' ? 2 : 3;
-    const entityIntervalMs = tier === 'high' ? 120 : tier === 'balanced' ? 240 : 480;
-    const maskIntervalMs = tier === 'high' ? 42 : tier === 'balanced' ? 85 : 165;
 
     let handRes = null;
     try {
@@ -230,9 +217,8 @@ export class VisionTracker {
     }
 
     let poseRes = null;
-    const runPoseThisFrame =
-      !highFreqHandOnly && !!this.poseLandmarker && this.frameCounter % poseStride === 0;
-    if (runPoseThisFrame) {
+    const shouldRunPose = !highFreqHandOnly && runPose && !!this.poseLandmarker;
+    if (shouldRunPose) {
       try {
         poseRes = this.poseLandmarker!.detectForVideo(source, ts);
       } catch {
@@ -279,23 +265,20 @@ export class VisionTracker {
       return name === 'Left' ? 'Right' : name === 'Right' ? 'Left' : name;
     });
 
-    let poseLandmarks: Vec3[] | undefined = this.prevPose;
-    if (runPoseThisFrame) {
-      const rawPose = poseRes?.landmarks?.[0]?.map(mapPoint);
-      poseLandmarks = rawPose ? smoothLandmarks(this.prevPose, rawPose, 0.56) : undefined;
-      this.prevPose = poseLandmarks;
-    }
+    const rawPose = shouldRunPose ? poseRes?.landmarks?.[0]?.map(mapPoint) : undefined;
+    const poseLandmarks = rawPose ? smoothLandmarks(this.prevPose, rawPose, 0.56) : undefined;
+    this.prevPose = poseLandmarks;
 
     const hasPrimaryHuman = !!(faceLandmarks || poseLandmarks);
     const census = detectEntities
-      ? this.entityEngine.analyze(source, ts, mirror, hasPrimaryHuman, handsLandmarks, entityIntervalMs)
+      ? this.entityEngine.analyze(source, ts, mirror, hasPrimaryHuman, handsLandmarks, 120)
       : {
           entities: [],
           counts: { humans: hasPrimaryHuman ? 1 : 0, objects: 0, animals: 0 },
         };
 
     const bodyMask = computeBodyMask
-      ? this.bodyMaskEngine.update(source, ts, mirror, maskIntervalMs)
+      ? this.bodyMaskEngine.update(source, ts, mirror, 42)
       : null;
 
     return {

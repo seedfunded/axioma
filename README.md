@@ -24,19 +24,19 @@ Axioma turns any laptop or desktop webcam into a 100% on-device mathematical obs
 
 - **Feed Opacity Slider** — Blend raw camera feed from `0%` to `100%`
 - **Pure Geometry (`B`)** — Instant blackout toggle hiding raw video so only living geometry and equations remain
-- **Plate (`S`)** — Save a full-resolution PNG plate of the live optical stage
+- **Snapshot (`S`)** — Save a full-resolution PNG screenshot of the live optical stage
 - **Rec (`R`)** — Record the live optical stage directly in `720p`, `1080p`, `1440p`, or `4K` (auto-negotiates MP4 / VP9 WebM) and download immediately on stop
 - **Collapsible Sidebar (`›` / `‹`)** — Hide or restore the curatorial inspector panel at any time
 - **Multi-Camera Switcher** — Automatically appears in the header when more than one webcam is connected
 - **Tabs (`1` / `2` / `3`)** — Switch between Equations, Geometry, and Playground
 
-## Adaptive Cross-Machine Performance
+## Hardware-Adaptive Activation
 
-Axioma runs smoothly across high-end workstations, laptops with 4K webcams, and older or CPU-only machines:
+Axioma keeps every feature available on all supported machines while tailoring default activation to your hardware:
 
-- **High-resolution webcam downscaling**: Automatically downscales >960px camera frames for MediaPipe WASM inference while keeping the visible stage and video exports razor-sharp.
-- **Dynamic 3-tier throttling**: Monitors live FPS and GPU/CPU delegate status, automatically adjusting secondary model cadence (Pose, Body Mask, Object Census) while keeping Face and Hand tracking responsive.
-- **Zero background drain**: Automatically pauses inference when the browser tab is hidden and releases camera tracks & WASM memory on page unload.
+- **Powerful GPU machines**: All features (Face, Hands, Full Pose, Body Silhouette Mask, Entity Census, Kinetic Mirror, and Optical Flow) start enabled at full speed with zero throttling or extra UI clutter.
+- **Slower / CPU-fallback machines**: Essential features (Face, Hands, Equations, Face Web, Constellation, Golden Spiral, Trails, and Playground) start enabled for smooth responsiveness, while resource-intensive engines (**Full Pose**, **Body Mask**, **Entity Census**) appear as individually activatable opt-in controls.
+- **High-resolution webcam scaling & zero background drain**: Automatically downscales >1280px camera frames for MediaPipe WASM inference, pauses when the browser tab is hidden, and releases camera tracks & WASM memory on page unload.
 
 ## Local Development
 
