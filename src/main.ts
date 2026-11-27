@@ -8,7 +8,6 @@ import { KatexInspector } from './ui/katexPanel';
 import { SidebarMathVisuals } from './ui/sidebarVisuals';
 import {
   OpticalCanvasRecorder,
-  exportCanvasSnapshot,
   type RecordingResolution,
 } from './ui/recorder';
 import {
@@ -170,10 +169,13 @@ function mountLayout() {
           Pure Geometry
         </button>
 
-        <div class="capture-group" aria-label="Export controls">
-          <button id="snapshot-btn" class="capture-btn" type="button" title="Save PNG snapshot (S)" disabled>
-            Snapshot
-          </button>
+        <div class="capture-group" aria-label="Video recording controls">
+          <span class="record-indicator-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 14" width="16" height="12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter">
+              <rect x="1" y="1.5" width="12" height="11" />
+              <polygon points="13,5 19,2 19,12 13,9" />
+            </svg>
+          </span>
           <div class="record-cluster">
             <button id="record-btn" class="record-btn" type="button" title="Record video (R)" disabled>
               <span class="record-btn__dot" aria-hidden="true"></span>
@@ -185,6 +187,10 @@ function mountLayout() {
               <option value="1440p">1440p</option>
               <option value="4k">4K</option>
             </select>
+          </div>
+          <div id="record-review" class="record-review is-hidden">
+            <button id="record-download-btn" class="record-review__save" type="button" title="Download recorded video">Download</button>
+            <button id="record-discard-btn" class="record-review__discard" type="button" title="Discard recording" aria-label="Discard recording">×</button>
           </div>
         </div>
       </div>
@@ -252,10 +258,12 @@ function mountLayout() {
     opacityVal: root.querySelector('#opacity-val') as HTMLElement,
     pureToggle: root.querySelector('#pure-toggle') as HTMLButtonElement,
     cameraSelect: root.querySelector('#camera-select') as HTMLSelectElement,
-    snapshotBtn: root.querySelector('#snapshot-btn') as HTMLButtonElement,
     recordBtn: root.querySelector('#record-btn') as HTMLButtonElement,
     recordLabel: root.querySelector('#record-label') as HTMLElement,
     recordRes: root.querySelector('#record-res') as HTMLSelectElement,
+    recordReview: root.querySelector('#record-review') as HTMLElement,
+    recordDownloadBtn: root.querySelector('#record-download-btn') as HTMLButtonElement,
+    recordDiscardBtn: root.querySelector('#record-discard-btn') as HTMLButtonElement,
     tabButtons: root.querySelectorAll('.tab-btn') as NodeListOf<HTMLButtonElement>,
   };
 }
@@ -394,21 +402,16 @@ function bootstrap(): void {
     }
   });
 
-  // High-DPI PNG Snapshot Export
-  ui.snapshotBtn.addEventListener('click', () => {
-    if (!running) return;
-    exportCanvasSnapshot(ui.canvas);
-  });
-
-  // 720p -> 4K Video Recording (instant 1-click stop, zero DOM thrash)
+  // 720p -> 4K Video Recording (instant 1-click stop, explicit Download/Discard confirmation)
   const syncRecordUi = () => {
     const isRec = recorder.isRecording;
     const isFin = recorder.isFinalizing;
+    const pending = recorder.pendingRecording;
     ui.recordBtn.classList.toggle('is-recording', isRec);
     ui.recordBtn.disabled = !running || !recorder.isSupported || isFin;
     ui.recordRes.disabled = isRec || isFin;
     if (isFin) {
-      ui.recordLabel.textContent = 'Saving…';
+      ui.recordLabel.textContent = 'Ending…';
       lastRecordElapsed = '';
     } else if (!isRec) {
       ui.recordLabel.textContent = 'Rec';
@@ -416,6 +419,12 @@ function bootstrap(): void {
     } else {
       ui.recordLabel.textContent = '00:00';
       lastRecordElapsed = '00:00';
+    }
+    if (pending && !isRec && !isFin) {
+      ui.recordDownloadBtn.textContent = `Download (${pending.sizeMb} MB)`;
+      ui.recordReview.classList.remove('is-hidden');
+    } else {
+      ui.recordReview.classList.add('is-hidden');
     }
   };
 
@@ -433,6 +442,16 @@ function bootstrap(): void {
     if (started) {
       syncRecordUi();
     }
+  });
+
+  ui.recordDownloadBtn.addEventListener('click', () => {
+    recorder.downloadPending();
+    syncRecordUi();
+  });
+
+  ui.recordDiscardBtn.addEventListener('click', () => {
+    recorder.discardPending();
+    syncRecordUi();
   });
 
   let sidebarHidden = false;
@@ -582,7 +601,6 @@ function bootstrap(): void {
     else if (e.key === '2') ui.tabButtons[1]?.click();
     else if (e.key === '3') ui.tabButtons[2]?.click();
     else if (k === 'b') ui.pureToggle.click();
-    else if (k === 's' && running) ui.snapshotBtn.click();
     else if (k === 'r' && running && recorder.isSupported) ui.recordBtn.click();
   });
 
@@ -783,7 +801,6 @@ function bootstrap(): void {
       renderSubbar(ui.subbar);
 
       ui.gate.classList.add('is-hidden');
-      ui.snapshotBtn.disabled = false;
       ui.recordBtn.disabled = !recorder.isSupported;
       running = true;
       lastFrameMs = performance.now();

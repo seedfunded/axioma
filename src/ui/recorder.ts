@@ -15,6 +15,13 @@ export const RECORDING_PRESETS: Record<RecordingResolution, ResolutionSpec> = {
   '4k': { label: '4K', width: 3840, height: 2160, fps: 30, bitrate: 32_000_000 },
 };
 
+export interface PendingRecording {
+  blob: Blob;
+  filename: string;
+  resolution: RecordingResolution;
+  sizeMb: string;
+}
+
 function formatTimestampSlug(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -53,21 +60,11 @@ function pickBestVideoMime(): { mimeType: string; ext: 'mp4' | 'webm' } {
 }
 
 /**
- * Exports a crisp full-DPI PNG snapshot of the live optical canvas.
- */
-export function exportCanvasSnapshot(canvas: HTMLCanvasElement): void {
-  if (canvas.width === 0 || canvas.height === 0) return;
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    triggerDownload(blob, `axioma-snapshot-${formatTimestampSlug()}.png`);
-  }, 'image/png');
-}
-
-/**
  * Resolution-scalable optical canvas recorder (720p -> 4K).
  * Paces frame blits cleanly at 30 FPS to match webcam cadence without starving
  * the main thread, preserves aspect ratio on an obsidian (#0C0D0E) matte,
- * stops instantaneously on the first click, and negotiates MP4/WebM across browsers.
+ * stops instantaneously on the first click, and holds the finished recording
+ * until the user explicitly confirms Download or Discard.
  */
 export class OpticalCanvasRecorder {
   private readonly offscreen: HTMLCanvasElement;
@@ -75,6 +72,7 @@ export class OpticalCanvasRecorder {
   private recorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
   private chunks: Blob[] = [];
+  private pending: PendingRecording | null = null;
   private active = false;
   private finalizing = false;
   private resolution: RecordingResolution = '1080p';
@@ -96,6 +94,10 @@ export class OpticalCanvasRecorder {
     return this.finalizing;
   }
 
+  public get pendingRecording(): PendingRecording | null {
+    return this.pending;
+  }
+
   public get isSupported(): boolean {
     return (
       typeof MediaRecorder !== 'undefined' &&
@@ -114,10 +116,13 @@ export class OpticalCanvasRecorder {
   public start(
     sourceCanvas: HTMLCanvasElement,
     resolution: RecordingResolution,
-    onFinalized?: () => void
+    onReady?: (pending: PendingRecording | null) => void
   ): boolean {
     if (this.active || this.finalizing || !this.isSupported || !this.ctx) return false;
     if (sourceCanvas.width === 0 || sourceCanvas.height === 0) return false;
+
+    // Discard any previous unsaved recording when starting a fresh take
+    this.pending = null;
 
     const spec = RECORDING_PRESETS[resolution];
     this.resolution = resolution;
@@ -151,12 +156,16 @@ export class OpticalCanvasRecorder {
         this.cleanupStream();
         this.finalizing = false;
         if (blob.size > 0) {
-          triggerDownload(
+          this.pending = {
             blob,
-            `axioma-${this.resolution}-${formatTimestampSlug()}.${this.ext}`
-          );
+            filename: `axioma-${this.resolution}-${formatTimestampSlug()}.${this.ext}`,
+            resolution: this.resolution,
+            sizeMb: (blob.size / (1024 * 1024)).toFixed(1),
+          };
+        } else {
+          this.pending = null;
         }
-        onFinalized?.();
+        onReady?.(this.pending);
       };
 
       this.recorder.start(500);
@@ -170,6 +179,23 @@ export class OpticalCanvasRecorder {
       this.finalizing = false;
       return false;
     }
+  }
+
+  /**
+   * Downloads the pending recording ONLY when the user explicitly clicks Download.
+   */
+  public downloadPending(): void {
+    if (!this.pending) return;
+    const { blob, filename } = this.pending;
+    this.pending = null;
+    triggerDownload(blob, filename);
+  }
+
+  /**
+   * Discards the pending recording without saving anything to disk.
+   */
+  public discardPending(): void {
+    this.pending = null;
   }
 
   /**
