@@ -1,31 +1,42 @@
 # Axioma
 
-**Real-time spatial mathematics & living geometry instrument driven by your laptop camera.**
+**Real-time spatial mathematics & living geometry observatory driven by your camera.**
 
-Axioma turns your webcam into an on-device mathematical observatory. Every blink, hand vector, facial proportion, and motion field is computed locally in the browser using WebAssembly/WebGL (MediaPipe Tasks Vision) and rendered at 60 FPS alongside live KaTeX equations.
+Axioma turns any laptop or desktop webcam into a 100% on-device mathematical observatory styled after a Swiss white-cube generative art gallery. Every blink, oral movement, hand vector, body silhouette, facial proportion, and mid-air Fourier sketch is computed locally in the browser using WebAssembly & WebGL (MediaPipe Tasks Vision) alongside live KaTeX equations and 60 FPS mathematical figures—no video ever leaves your device.
 
-## Modes (v1)
+## Observatory Modes
 
-- **01 · Equations** — Live KaTeX formulas driven by your real-time motion:
-  - Eye Aspect Ratio (EAR), blink counter, blinks/min, and inter-blink interval
-  - 3D hand velocity, acceleration, Euclidean pinch distance, and finger-joint dot-product angles
-  - 3D head Euler angles (pitch, yaw, roll) and Golden Ratio ($\varphi \approx 1.618$) facial proportion
-  - Optical-flow kinetic energy and dominant motion angle
-- **02 · Geometry** — Live computational & sacred geometry anchored to your body:
-  - Delaunay triangulation & dual Voronoi tessellation
-  - Dynamic Golden Ratio ($\varphi$) & Fibonacci spiral overlay
-  - Optical-flow vector field and decaying hand trajectory splines
-- **03 · Playground** — Gesture-controlled mathematical toys:
-  - **Lissajous curves** driven by pinch distance, hand height, and blink phase steps
-  - **Rhodonea (Rose) polar curves** controlled by hand geometry
-  - **Air-Draw Fourier Epicycles** — pinch thumb & index to draw in the air, release to solve a real complex Discrete Fourier Transform (DFT)
-  - **Blink-triggered concentric harmonic pulses**
+- **Equations** — Live KaTeX formulas driven by your real-time motion:
+  - **Ocular Blink Mechanics**: Eye Aspect Ratio ($\text{EAR}$), blink counter, blinks/min, inter-blink interval, plus a live 6-point ocular aperture polygon & rolling $\text{EAR}(t)$ oscilloscope
+  - **Oral & Tongue Kinematics**: Mouth Aspect Ratio ($\text{MAR}$), jaw aperture, and tongue extension tracking with a live parabolic geodesic mesh
+  - **Arm & Hand Kinematics**: 3D elbow angles ($\theta_L, \theta_R$), shoulder tilt ($\psi_{\text{sh}}$), hand velocity, acceleration, and finger-joint dot-product angles
+  - **3D Head Pose & Golden Proportion**: Real-time $SO(3)$ Euler angles $(\alpha, \beta, \gamma)$ and Golden Ratio ($\varphi \approx 1.618$) facial proportion
+  - **Entity Census & Proportions**: Real-time neural counts and aspect-ratio calipers for humans, objects, and animals
+- **Geometry** — Living computational & natural geometry anchored to your body and surroundings:
+  - **Face Web**, **Body Patterns** (clipped pixel-accurately to your live silhouette), **Entity Patterns**, **Harmonic Constellation (MST)**, **Golden Spiral ($\varphi$)**, and **Hand Trails**
+  - **Kinetic Mirror**: Live 1:1 reactive 3D sculptural reconstruction of your face, upper body, arms, and articulated hands on a white-cube gallery pedestal
+- **Playground** — Gesture-controlled mathematical laboratory with 4 distinct live sidebar figures:
+  - **Lissajous**: Pinch distance sets frequency $a$, hand height sets $b$, and blinks step phase $\delta$, paired with an orthogonal phase-space generator
+  - **Rhodonea Rose**: Polar curve $r(\theta) = \cos(\frac{n}{d}\theta)$ driven by hand geometry, paired with a live polar sweep & radial wave plot
+  - **Single Stroke & Multi Stroke Fourier Air-Sketch**: Point 1 index finger (or pinch) to write in mid-air in any color from the custom full-spectrum ink plate; open your hand (2+ fingers) to lift the pen. Solves a mirror-closed 96-harmonic complex Discrete Fourier Transform ($\text{DFT}$) with real-time epicycles, partial stroke eraser, and 0.5s spatial astrolabe medallions on camera
 
-## Controls & Shortcuts
+## Capture, Controls & Shortcuts
 
-- **Feed Opacity Slider** — Blend raw camera video from `0%` to `100%`
+- **Feed Opacity Slider** — Blend raw camera feed from `0%` to `100%`
 - **Pure Geometry (`B`)** — Instant blackout toggle hiding raw video so only living geometry and equations remain
+- **Plate (`S`)** — Save a full-resolution PNG plate of the live optical stage
+- **Rec (`R`)** — Record the live optical stage directly in `720p`, `1080p`, `1440p`, or `4K` (auto-negotiates MP4 / VP9 WebM) and download immediately on stop
+- **Collapsible Sidebar (`›` / `‹`)** — Hide or restore the curatorial inspector panel at any time
+- **Multi-Camera Switcher** — Automatically appears in the header when more than one webcam is connected
 - **Tabs (`1` / `2` / `3`)** — Switch between Equations, Geometry, and Playground
+
+## Adaptive Cross-Machine Performance
+
+Axioma runs smoothly across high-end workstations, laptops with 4K webcams, and older or CPU-only machines:
+
+- **High-resolution webcam downscaling**: Automatically downscales >960px camera frames for MediaPipe WASM inference while keeping the visible stage and video exports razor-sharp.
+- **Dynamic 3-tier throttling**: Monitors live FPS and GPU/CPU delegate status, automatically adjusting secondary model cadence (Pose, Body Mask, Object Census) while keeping Face and Hand tracking responsive.
+- **Zero background drain**: Automatically pauses inference when the browser tab is hidden and releases camera tracks & WASM memory on page unload.
 
 ## Local Development
 
@@ -34,4 +45,15 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite (default `http://localhost:5173`) and click **Initialize Optical Sensor** to grant camera permission. Everything runs 100% locally on your machine—no video ever leaves your browser.
+Open `http://localhost:5173` and click **Initialize Optical Sensor** to grant camera permission.
+
+### Production Build
+
+```bash
+npm run build
+npm run preview
+```
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

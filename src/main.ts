@@ -1,11 +1,16 @@
 import './styles/main.css';
 import type { AppState, PlaygroundMode, SketchMode, TabId, TelemetryFrame } from './types';
-import { VisionTracker } from './vision/tracker';
+import { VisionTracker, type PerformanceTier } from './vision/tracker';
 import { OpticalFlowEstimator } from './vision/opticalFlow';
 import { MetricsEngine } from './math/metrics';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { KatexInspector } from './ui/katexPanel';
 import { SidebarMathVisuals } from './ui/sidebarVisuals';
+import {
+  OpticalCanvasRecorder,
+  exportCanvasPlate,
+  type RecordingResolution,
+} from './ui/recorder';
 
 const state: AppState = {
   activeTab: 'equations',
@@ -42,6 +47,62 @@ const metrics = new MetricsEngine();
 const renderer = new CanvasRenderer();
 const inspector = new KatexInspector();
 const sidebarVisuals = new SidebarMathVisuals();
+const recorder = new OpticalCanvasRecorder();
+
+function formatCameraError(err: unknown): string {
+  if (err instanceof DOMException) {
+    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+      return 'Camera permission was denied. Allow camera access in your browser settings and try again.';
+    }
+    if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+      return 'No camera was detected on this device. Connect a webcam and try again.';
+    }
+    if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+      return 'Camera is currently in use by another application (such as Zoom, Meet, or OBS). Close it and retry.';
+    }
+    if (err.name === 'OverconstrainedError') {
+      return 'Requested camera resolution is unsupported by this webcam.';
+    }
+  }
+  return err instanceof Error ? err.message : 'Unable to initialize camera or vision models.';
+}
+
+async function openCameraStream(deviceId?: string): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('Camera API unavailable. Open Axioma over localhost or HTTPS.');
+  }
+
+  const constraintFallbacks: MediaStreamConstraints[] = deviceId
+    ? [
+        { video: { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+        { video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+        { video: { deviceId: { exact: deviceId } }, audio: false },
+      ]
+    : [
+        { video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+        { video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+        { video: true, audio: false },
+      ];
+
+  let lastErr: unknown;
+  for (const constraints of constraintFallbacks) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastErr = err;
+      // Do not retry if the user explicitly denied permission or another app locked the camera
+      if (
+        err instanceof DOMException &&
+        (err.name === 'NotAllowedError' ||
+          err.name === 'PermissionDeniedError' ||
+          err.name === 'NotReadableError')
+      ) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr ?? new Error('Unable to open camera stream.');
+}
 
 function mountLayout() {
   const root = document.getElementById('app');
@@ -72,6 +133,8 @@ function mountLayout() {
       </nav>
 
       <div class="optical-controls">
+        <select id="camera-select" class="precision-select is-hidden" aria-label="Select camera" title="Switch camera"></select>
+
         <div class="slider-group">
           <label class="control-label" for="opacity-slider">Feed</label>
           <input
@@ -85,10 +148,28 @@ function mountLayout() {
           <span id="opacity-val" class="control-value">78%</span>
         </div>
 
-        <button id="pure-toggle" class="toggle-switch" type="button" aria-pressed="false">
+        <button id="pure-toggle" class="toggle-switch" type="button" aria-pressed="false" title="Toggle Pure Geometry (B)">
           <span class="toggle-switch__dot"></span>
           Pure Geometry
         </button>
+
+        <div class="capture-group" aria-label="Export controls">
+          <button id="plate-btn" class="capture-btn" type="button" title="Save high-DPI PNG plate (S)" disabled>
+            Plate
+          </button>
+          <div class="record-cluster">
+            <button id="record-btn" class="record-btn" type="button" title="Record optical canvas video (R)" disabled>
+              <span class="record-btn__dot" aria-hidden="true"></span>
+              <span id="record-label">Rec</span>
+            </button>
+            <select id="record-res" class="record-res" aria-label="Recording resolution" title="Export video resolution">
+              <option value="720p">720p</option>
+              <option value="1080p" selected>1080p</option>
+              <option value="1440p">1440p</option>
+              <option value="4k">4K</option>
+            </select>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -102,7 +183,7 @@ function mountLayout() {
             <div class="calibration-plate__eyebrow">ON-DEVICE OPTICAL OBSERVATORY · ZERO CLOUD</div>
             <h1 class="calibration-plate__title">Observe the mathematics of your own motion.</h1>
             <p class="calibration-plate__desc">
-              Axioma requests your laptop camera solely for local WebAssembly &amp; WebGL inference.
+              Axioma requests your camera solely for local WebAssembly &amp; WebGL inference.
               Humans, objects, animals, expressions, and geometry are analyzed 100% locally.
             </p>
             <button id="init-camera-btn" class="shutter-trigger" type="button">
@@ -153,6 +234,11 @@ function mountLayout() {
     opacitySlider: root.querySelector('#opacity-slider') as HTMLInputElement,
     opacityVal: root.querySelector('#opacity-val') as HTMLElement,
     pureToggle: root.querySelector('#pure-toggle') as HTMLButtonElement,
+    cameraSelect: root.querySelector('#camera-select') as HTMLSelectElement,
+    plateBtn: root.querySelector('#plate-btn') as HTMLButtonElement,
+    recordBtn: root.querySelector('#record-btn') as HTMLButtonElement,
+    recordLabel: root.querySelector('#record-label') as HTMLElement,
+    recordRes: root.querySelector('#record-res') as HTMLSelectElement,
     tabButtons: root.querySelectorAll('.tab-btn') as NodeListOf<HTMLButtonElement>,
   };
 }
@@ -228,6 +314,85 @@ function bootstrap(): void {
     sidebarVisuals.playgroundCanvas
   );
   renderSubbar(ui.subbar);
+
+  let activeStream: MediaStream | null = null;
+  let running = false;
+  let rafId = 0;
+
+  const stopActiveStream = () => {
+    activeStream?.getTracks().forEach((t) => t.stop());
+    activeStream = null;
+  };
+
+  // Silent multi-camera selector: only shown if the machine has >1 webcam
+  const populateCameraList = async (selectedId?: string) => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter((d) => d.kind === 'videoinput');
+      if (cams.length <= 1) {
+        ui.cameraSelect.classList.add('is-hidden');
+        return;
+      }
+      ui.cameraSelect.innerHTML = cams
+        .map((cam, idx) => {
+          const cleanLabel = (cam.label || `Camera ${idx + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '');
+          const shortLabel = cleanLabel.length > 22 ? `${cleanLabel.slice(0, 21)}…` : cleanLabel;
+          const isSel = cam.deviceId === selectedId ? 'selected' : '';
+          return `<option value="${cam.deviceId}" ${isSel}>${shortLabel}</option>`;
+        })
+        .join('');
+      ui.cameraSelect.classList.remove('is-hidden');
+    } catch {
+      ui.cameraSelect.classList.add('is-hidden');
+    }
+  };
+
+  ui.cameraSelect.addEventListener('change', async () => {
+    const nextId = ui.cameraSelect.value;
+    if (!nextId) return;
+    try {
+      const nextStream = await openCameraStream(nextId);
+      stopActiveStream();
+      activeStream = nextStream;
+      ui.video.srcObject = nextStream;
+      await ui.video.play();
+    } catch {
+      // Keep previous stream if switching fails
+    }
+  });
+
+  // High-DPI PNG Plate Export
+  ui.plateBtn.addEventListener('click', () => {
+    if (!running) return;
+    exportCanvasPlate(ui.canvas);
+  });
+
+  // 720p -> 4K Video Recording
+  const syncRecordUi = () => {
+    const isRec = recorder.isRecording;
+    ui.recordBtn.classList.toggle('is-recording', isRec);
+    ui.recordRes.disabled = isRec;
+    if (!isRec) {
+      ui.recordLabel.textContent = 'Rec';
+    }
+  };
+
+  ui.recordBtn.addEventListener('click', () => {
+    if (!running) return;
+    if (recorder.isRecording) {
+      recorder.stop();
+      syncRecordUi();
+      return;
+    }
+    const res = ui.recordRes.value as RecordingResolution;
+    const started = recorder.start(ui.canvas, res, () => {
+      syncRecordUi();
+    });
+    if (started) {
+      syncRecordUi();
+    }
+  });
 
   let sidebarHidden = false;
   ui.sidebarToggle.addEventListener('click', () => {
@@ -346,14 +511,31 @@ function bootstrap(): void {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
+    const k = e.key.toLowerCase();
     if (e.key === '1') ui.tabButtons[0]?.click();
     else if (e.key === '2') ui.tabButtons[1]?.click();
     else if (e.key === '3') ui.tabButtons[2]?.click();
-    else if (e.key.toLowerCase() === 'b') ui.pureToggle.click();
+    else if (k === 'b') ui.pureToggle.click();
+    else if (k === 's' && running) ui.plateBtn.click();
+    else if (k === 'r' && running && recorder.isSupported) ui.recordBtn.click();
   });
 
-  let running = false;
+  // Clean teardown on tab close / reload so webcam LED never stays stuck
+  window.addEventListener('pagehide', () => {
+    running = false;
+    cancelAnimationFrame(rafId);
+    if (recorder.isRecording) recorder.stop();
+    stopActiveStream();
+    tracker.dispose();
+  });
+
   let lastFrameMs = performance.now();
   let smoothFps = 60;
   let lastSketchPlaying = false;
@@ -387,8 +569,21 @@ function bootstrap(): void {
     renderer.playground.getSketchTelemetry()
   );
 
+  const computePerformanceTier = (): PerformanceTier => {
+    if (tracker.isCpuFallback || smoothFps < 28) return 'lite';
+    if (smoothFps < 44) return 'balanced';
+    return 'high';
+  };
+
   const loop = (nowMs: number) => {
     if (!running) return;
+
+    // Pause inference completely when browser tab is hidden to save battery & CPU
+    if (document.hidden) {
+      lastFrameMs = nowMs;
+      rafId = requestAnimationFrame(loop);
+      return;
+    }
 
     const dt = Math.max(1, nowMs - lastFrameMs);
     lastFrameMs = nowMs;
@@ -399,6 +594,7 @@ function bootstrap(): void {
         ? ui.video.videoWidth / ui.video.videoHeight
         : 16 / 9;
 
+    const tier = computePerformanceTier();
     const highFreqHandOnly =
       state.activeTab === 'playground' && state.playground.sketchMode !== 'off';
     const detectEntities =
@@ -412,11 +608,13 @@ function bootstrap(): void {
       state.mirrorVideo,
       detectEntities,
       computeBodyMask,
-      highFreqHandOnly
+      highFreqHandOnly,
+      tier
     );
-    const motion = highFreqHandOnly
-      ? { kineticEnergy: 0, dominantAngleDeg: 0, activeCells: 0, vectors: [] }
-      : opticalFlow.compute(ui.video, state.mirrorVideo);
+    const motion =
+      highFreqHandOnly || tier === 'lite'
+        ? { kineticEnergy: 0, dominantAngleDeg: 0, activeCells: 0, vectors: [] }
+        : opticalFlow.compute(ui.video, state.mirrorVideo);
 
     if (vision) {
       const face = metrics.updateFace(
@@ -462,6 +660,12 @@ function bootstrap(): void {
     }
 
     renderer.render(ui.canvas, ui.video, latestFrame, state);
+
+    if (recorder.isRecording) {
+      recorder.pushFrame(ui.canvas);
+      ui.recordLabel.textContent = recorder.getElapsedFormatted();
+    }
+
     if (
       state.activeTab === 'playground' &&
       (state.playground.sketchPlaying !== lastSketchPlaying ||
@@ -486,7 +690,7 @@ function bootstrap(): void {
       renderer.playground.getSketchTelemetry()
     );
 
-    requestAnimationFrame(loop);
+    rafId = requestAnimationFrame(loop);
   };
 
   ui.initBtn.addEventListener('click', async () => {
@@ -495,35 +699,28 @@ function bootstrap(): void {
     ui.statusEl.textContent = 'Requesting camera permission…';
 
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Camera API unavailable. Open Axioma over localhost or HTTPS.');
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
-
+      const stream = await openCameraStream();
+      activeStream = stream;
       ui.video.srcObject = stream;
       await ui.video.play();
+
+      const activeDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId;
+      await populateCameraList(activeDeviceId);
 
       await tracker.init((msg) => {
         ui.statusEl.textContent = msg;
       });
 
       ui.gate.classList.add('is-hidden');
+      ui.plateBtn.disabled = false;
+      ui.recordBtn.disabled = !recorder.isSupported;
       running = true;
       lastFrameMs = performance.now();
-      requestAnimationFrame(loop);
+      rafId = requestAnimationFrame(loop);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to initialize camera or vision models.';
+      stopActiveStream();
       ui.statusEl.classList.add('is-error');
-      ui.statusEl.textContent = `Error: ${message}`;
+      ui.statusEl.textContent = `Error: ${formatCameraError(err)}`;
       ui.initBtn.disabled = false;
     }
   });

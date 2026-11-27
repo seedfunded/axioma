@@ -128,21 +128,28 @@ export class EntityRecognitionEngine {
   }
 
   public analyze(
-    video: HTMLVideoElement,
+    source: HTMLVideoElement | HTMLCanvasElement,
     nowMs: number,
     mirror: boolean,
     hasPrimaryHuman: boolean,
-    handsLandmarks: Vec3[][]
+    handsLandmarks: Vec3[][],
+    minIntervalMs = 120
   ): { entities: DetectedEntity[]; counts: EntityCounts } {
-    if (this.detector && nowMs - this.lastDetectMs > 120) {
+    const vw = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
+    const vh = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
+
+    if (this.detector && vw > 0 && vh > 0 && nowMs - this.lastDetectMs > minIntervalMs) {
       this.lastDetectMs = nowMs;
-      const res = this.detector.detectForVideo(video, nowMs);
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
+      let res = null;
+      try {
+        res = this.detector.detectForVideo(source, nowMs);
+      } catch {
+        res = null;
+      }
 
       const candidates: RawCandidate[] = [];
 
-      for (const det of res.detections ?? []) {
+      for (const det of res?.detections ?? []) {
         const cat = det.categories?.[0];
         const bbox = det.boundingBox;
         if (!cat || !bbox) continue;
