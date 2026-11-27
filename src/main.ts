@@ -374,14 +374,19 @@ function bootstrap(): void {
         ui.cameraSelect.classList.add('is-hidden');
         return;
       }
-      ui.cameraSelect.innerHTML = cams
-        .map((cam, idx) => {
-          const cleanLabel = (cam.label || `Camera ${idx + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi, '');
-          const shortLabel = cleanLabel.length > 22 ? `${cleanLabel.slice(0, 21)}…` : cleanLabel;
-          const isSel = cam.deviceId === selectedId ? 'selected' : '';
-          return `<option value="${cam.deviceId}" ${isSel}>${shortLabel}</option>`;
-        })
-        .join('');
+      ui.cameraSelect.replaceChildren();
+      cams.forEach((cam, idx) => {
+        const cleanLabel = (cam.label || `Camera ${idx + 1}`).replace(
+          /\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*/gi,
+          ''
+        );
+        const shortLabel = cleanLabel.length > 22 ? `${cleanLabel.slice(0, 21)}…` : cleanLabel;
+        const opt = document.createElement('option');
+        opt.value = cam.deviceId;
+        opt.textContent = shortLabel;
+        if (cam.deviceId === selectedId) opt.selected = true;
+        ui.cameraSelect.appendChild(opt);
+      });
       ui.cameraSelect.classList.remove('is-hidden');
     } catch {
       ui.cameraSelect.classList.add('is-hidden');
