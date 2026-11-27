@@ -22,6 +22,8 @@ export interface VisionFrameResult {
   bodyMask: HTMLCanvasElement | null;
 }
 
+export type PerformanceTier = 'high' | 'balanced' | 'lite';
+
 const WASM_CDN =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
 const FACE_MODEL_URL =
@@ -49,11 +51,27 @@ export class VisionTracker {
   private readonly oralSampler = new SalientHeldObjectDetector();
 
   private lastVideoTime = -1;
+  private lastMonotonicTs = 0;
+  private frameCounter = 0;
   private ready = false;
+  private usingCpuFallback = false;
+
+  // Offscreen downscaler for >1080p (e.g. 4K) webcams so MediaPipe WASM never chokes
+  private readonly inferenceCanvas: HTMLCanvasElement;
+  private readonly inferenceCtx: CanvasRenderingContext2D | null;
 
   private prevFace: Vec3[] | undefined;
   private prevPose: Vec3[] | undefined;
   private prevHands: Vec3[][] = [];
+
+  constructor() {
+    this.inferenceCanvas = document.createElement('canvas');
+    this.inferenceCtx = this.inferenceCanvas.getContext('2d', { willReadFrequently: false });
+  }
+
+  public get isCpuFallback(): boolean {
+    return this.usingCpuFallback;
+  }
 
   public async init(onProgress?: (msg: string) => void): Promise<void> {
     if (this.ready) return;
@@ -62,19 +80,24 @@ export class VisionTracker {
     const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
 
     onProgress?.('Calibrating facial geometry & oral/tongue analyzer…');
-    this.faceLandmarker = await this.createFaceLandmarker(vision, 'GPU').catch(
-      () => this.createFaceLandmarker(vision, 'CPU')
-    );
+    this.faceLandmarker = await this.createFaceLandmarker(vision, 'GPU').catch(() => {
+      this.usingCpuFallback = true;
+      return this.createFaceLandmarker(vision, 'CPU');
+    });
 
     onProgress?.('Calibrating hand kinematics (21 joints × 2)…');
-    this.handLandmarker = await this.createHandLandmarker(vision, 'GPU').catch(
-      () => this.createHandLandmarker(vision, 'CPU')
-    );
+    this.handLandmarker = await this.createHandLandmarker(vision, 'GPU').catch(() => {
+      this.usingCpuFallback = true;
+      return this.createHandLandmarker(vision, 'CPU');
+    });
 
     onProgress?.('Calibrating upper-body & arm geometry…');
-    this.poseLandmarker = await this.createPoseLandmarker(vision, 'GPU').catch(
-      () => this.createPoseLandmarker(vision, 'CPU')
-    );
+    this.poseLandmarker = await this.createPoseLandmarker(vision, 'GPU')
+      .catch(() => {
+        this.usingCpuFallback = true;
+        return this.createPoseLandmarker(vision, 'CPU');
+      })
+      .catch(() => null);
 
     onProgress?.('Calibrating pixel-accurate body silhouette mask…');
     await this.bodyMaskEngine.init(vision);
@@ -124,18 +147,60 @@ export class VisionTracker {
     });
   }
 
+  /**
+   * Produces a strictly monotonically increasing integer timestamp for MediaPipe
+   * VIDEO mode so tab switches, sleep/wake, or sub-millisecond jitter never throw
+   * a WASM packet timestamp mismatch.
+   */
+  private nextMonotonicTimestamp(nowMs: number): number {
+    const floored = Math.floor(nowMs);
+    const ts = floored > this.lastMonotonicTs ? floored : this.lastMonotonicTs + 1;
+    this.lastMonotonicTs = ts;
+    return ts;
+  }
+
+  /**
+   * For high-res cameras (>1280px wide, e.g. 1080p/4K USB webcams), downscales
+   * the inference input to a crisp 960px-wide canvas while the visible stage still
+   * renders the full native camera resolution. Prevents GPU upload bottlenecks on
+   * 4K cameras and boosts FPS across all hardware tiers.
+   */
+  private getInferenceSource(
+    video: HTMLVideoElement,
+    tier: PerformanceTier
+  ): HTMLVideoElement | HTMLCanvasElement {
+    const maxW = tier === 'lite' ? 640 : 960;
+    if (video.videoWidth <= maxW || !this.inferenceCtx) {
+      return video;
+    }
+    const scale = maxW / video.videoWidth;
+    const tw = Math.round(video.videoWidth * scale);
+    const th = Math.max(1, Math.round(video.videoHeight * scale));
+    if (this.inferenceCanvas.width !== tw || this.inferenceCanvas.height !== th) {
+      this.inferenceCanvas.width = tw;
+      this.inferenceCanvas.height = th;
+    }
+    this.inferenceCtx.drawImage(video, 0, 0, tw, th);
+    return this.inferenceCanvas;
+  }
+
   public detect(
     video: HTMLVideoElement,
     nowMs: number,
     mirror: boolean,
     detectEntities: boolean,
     computeBodyMask: boolean,
-    highFreqHandOnly = false
+    highFreqHandOnly = false,
+    tier: PerformanceTier = 'high'
   ): VisionFrameResult | null {
     if (!this.ready || !this.faceLandmarker || !this.handLandmarker) return null;
-    if (video.readyState < 2 || video.videoWidth === 0) return null;
+    if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) return null;
     if (video.currentTime === this.lastVideoTime) return null;
     this.lastVideoTime = video.currentTime;
+    this.frameCounter++;
+
+    const ts = this.nextMonotonicTimestamp(nowMs);
+    const source = this.getInferenceSource(video, tier);
 
     const mapPoint = (p: Vec3): Vec3 => ({
       x: mirror ? 1 - p.x : p.x,
@@ -143,9 +208,37 @@ export class VisionTracker {
       z: p.z,
     });
 
-    const handRes = this.handLandmarker.detectForVideo(video, nowMs);
-    const faceRes = highFreqHandOnly ? null : this.faceLandmarker.detectForVideo(video, nowMs);
-    const poseRes = highFreqHandOnly ? null : this.poseLandmarker?.detectForVideo(video, nowMs);
+    // Adaptive cadence for secondary models so Face + Hand always stay responsive
+    const poseStride = tier === 'high' ? 1 : tier === 'balanced' ? 2 : 3;
+    const entityIntervalMs = tier === 'high' ? 120 : tier === 'balanced' ? 240 : 480;
+    const maskIntervalMs = tier === 'high' ? 42 : tier === 'balanced' ? 85 : 165;
+
+    let handRes = null;
+    try {
+      handRes = this.handLandmarker.detectForVideo(source, ts);
+    } catch {
+      handRes = null;
+    }
+
+    let faceRes = null;
+    if (!highFreqHandOnly) {
+      try {
+        faceRes = this.faceLandmarker.detectForVideo(source, ts);
+      } catch {
+        faceRes = null;
+      }
+    }
+
+    let poseRes = null;
+    const runPoseThisFrame =
+      !highFreqHandOnly && !!this.poseLandmarker && this.frameCounter % poseStride === 0;
+    if (runPoseThisFrame) {
+      try {
+        poseRes = this.poseLandmarker!.detectForVideo(source, ts);
+      } catch {
+        poseRes = null;
+      }
+    }
 
     const rawFace = faceRes?.faceLandmarks?.[0]?.map(mapPoint);
     const faceLandmarks = rawFace ? smoothLandmarks(this.prevFace, rawFace, 0.62) : undefined;
@@ -174,32 +267,35 @@ export class VisionTracker {
       }
     }
 
-    const rawHands = (handRes.landmarks ?? []).map((hand) => hand.map(mapPoint));
+    const rawHands = (handRes?.landmarks ?? []).map((hand) => hand.map(mapPoint));
     const handsLandmarks = highFreqHandOnly
       ? rawHands
       : rawHands.map((h, i) => smoothLandmarks(this.prevHands[i], h, 0.68));
     this.prevHands = handsLandmarks;
 
-    const handedness = (handRes.handednesses ?? []).map((h) => {
+    const handedness = (handRes?.handednesses ?? []).map((h) => {
       const name = h[0]?.categoryName ?? 'Hand';
       if (!mirror) return name;
       return name === 'Left' ? 'Right' : name === 'Right' ? 'Left' : name;
     });
 
-    const rawPose = poseRes?.landmarks?.[0]?.map(mapPoint);
-    const poseLandmarks = rawPose ? smoothLandmarks(this.prevPose, rawPose, 0.56) : undefined;
-    this.prevPose = poseLandmarks;
+    let poseLandmarks: Vec3[] | undefined = this.prevPose;
+    if (runPoseThisFrame) {
+      const rawPose = poseRes?.landmarks?.[0]?.map(mapPoint);
+      poseLandmarks = rawPose ? smoothLandmarks(this.prevPose, rawPose, 0.56) : undefined;
+      this.prevPose = poseLandmarks;
+    }
 
     const hasPrimaryHuman = !!(faceLandmarks || poseLandmarks);
     const census = detectEntities
-      ? this.entityEngine.analyze(video, nowMs, mirror, hasPrimaryHuman, handsLandmarks)
+      ? this.entityEngine.analyze(source, ts, mirror, hasPrimaryHuman, handsLandmarks, entityIntervalMs)
       : {
           entities: [],
           counts: { humans: hasPrimaryHuman ? 1 : 0, objects: 0, animals: 0 },
         };
 
     const bodyMask = computeBodyMask
-      ? this.bodyMaskEngine.update(video, nowMs, mirror)
+      ? this.bodyMaskEngine.update(source, ts, mirror, maskIntervalMs)
       : null;
 
     return {
@@ -217,11 +313,15 @@ export class VisionTracker {
   }
 
   public dispose(): void {
-    this.faceLandmarker?.close();
-    this.handLandmarker?.close();
-    this.poseLandmarker?.close();
-    this.entityEngine.dispose();
-    this.bodyMaskEngine.dispose();
+    try {
+      this.faceLandmarker?.close();
+      this.handLandmarker?.close();
+      this.poseLandmarker?.close();
+      this.entityEngine.dispose();
+      this.bodyMaskEngine.dispose();
+    } catch {
+      // Ignore teardown errors on already-closed WASM instances
+    }
     this.faceLandmarker = null;
     this.handLandmarker = null;
     this.poseLandmarker = null;

@@ -49,21 +49,27 @@ export class BodyMaskEngine {
   }
 
   public update(
-    video: HTMLVideoElement,
+    source: HTMLVideoElement | HTMLCanvasElement,
     nowMs: number,
-    mirror: boolean
+    mirror: boolean,
+    minIntervalMs = 42
   ): HTMLCanvasElement | null {
-    if (!this.segmenter || video.readyState < 2 || video.videoWidth === 0) {
+    const sw = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
+    if (
+      !this.segmenter ||
+      sw === 0 ||
+      (source instanceof HTMLVideoElement && source.readyState < 2)
+    ) {
       return this.hasMask ? this.maskCanvas : null;
     }
 
-    if (nowMs - this.lastSegmentMs < 42 && this.hasMask) {
+    if (nowMs - this.lastSegmentMs < minIntervalMs && this.hasMask) {
       return this.maskCanvas;
     }
     this.lastSegmentMs = nowMs;
 
     try {
-      const result = this.segmenter.segmentForVideo(video, nowMs);
+      const result = this.segmenter.segmentForVideo(source, nowMs);
       const masks = result.confidenceMasks;
       // Selfie Segmenter outputs either [person] (len 1) or [background, person] (len 2)
       const confMask = masks && masks.length > 1 ? masks[1] : masks?.[0];
