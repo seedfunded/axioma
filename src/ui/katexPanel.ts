@@ -238,10 +238,10 @@ export class KatexInspector {
 
       <section class="plate-card plate-card--figure">
         <header class="plate-card__head">
-          <span class="plate-title">Volumetric Mirror</span>
+          <span class="plate-title">Kinetic Mirror</span>
           <span class="plate-status">LIVE 3D</span>
         </header>
-        <div id="geometry-live-slot" class="geometry-live-slot" aria-label="Live 3D Volumetric Mirror following the camera subject"></div>
+        <div id="geometry-live-slot" class="geometry-live-slot" aria-label="Live 3D Kinetic Mirror following the camera subject"></div>
       </section>
     `;
 
