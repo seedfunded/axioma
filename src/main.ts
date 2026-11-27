@@ -1,6 +1,6 @@
 import './styles/main.css';
 import type { AppState, PlaygroundMode, SketchMode, TabId, TelemetryFrame } from './types';
-import { VisionTracker, type PerformanceTier } from './vision/tracker';
+import { VisionTracker } from './vision/tracker';
 import { OpticalFlowEstimator } from './vision/opticalFlow';
 import { MetricsEngine } from './math/metrics';
 import { CanvasRenderer } from './render/canvasRenderer';
@@ -8,9 +8,15 @@ import { KatexInspector } from './ui/katexPanel';
 import { SidebarMathVisuals } from './ui/sidebarVisuals';
 import {
   OpticalCanvasRecorder,
-  exportCanvasPlate,
+  exportCanvasSnapshot,
   type RecordingResolution,
 } from './ui/recorder';
+import {
+  detectHardwareProfile,
+  getDefaultHeavyFeatures,
+  type HardwareProfile,
+  type HeavyFeatureFlags,
+} from './vision/hardwareProfile';
 
 const state: AppState = {
   activeTab: 'equations',
@@ -39,6 +45,18 @@ const state: AppState = {
     strokePoints: [],
     blinkPhaseStep: 0,
   },
+};
+
+let hardwareProfile: HardwareProfile = {
+  tier: 'full',
+  cores: navigator.hardwareConcurrency || 8,
+  isSoftwareRenderer: false,
+  isCpuDelegate: false,
+};
+let heavyFeatures: HeavyFeatureFlags = {
+  pose: true,
+  bodyMask: true,
+  entityCensus: true,
 };
 
 const tracker = new VisionTracker();
@@ -72,14 +90,14 @@ async function openCameraStream(deviceId?: string): Promise<MediaStream> {
     throw new Error('Camera API unavailable. Open Axioma over localhost or HTTPS.');
   }
 
+  // Native 720p default keeps MediaPipe zero-copy and 60 FPS on every machine;
+  // falls back smoothly to generic constraints on older VGA/USB/virtual webcams.
   const constraintFallbacks: MediaStreamConstraints[] = deviceId
     ? [
-        { video: { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
         { video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
         { video: { deviceId: { exact: deviceId } }, audio: false },
       ]
     : [
-        { video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
         { video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
         { video: true, audio: false },
       ];
@@ -90,7 +108,6 @@ async function openCameraStream(deviceId?: string): Promise<MediaStream> {
       return await navigator.mediaDevices.getUserMedia(constraints);
     } catch (err) {
       lastErr = err;
-      // Do not retry if the user explicitly denied permission or another app locked the camera
       if (
         err instanceof DOMException &&
         (err.name === 'NotAllowedError' ||
@@ -154,11 +171,11 @@ function mountLayout() {
         </button>
 
         <div class="capture-group" aria-label="Export controls">
-          <button id="plate-btn" class="capture-btn" type="button" title="Save high-DPI PNG plate (S)" disabled>
-            Plate
+          <button id="snapshot-btn" class="capture-btn" type="button" title="Save PNG snapshot (S)" disabled>
+            Snapshot
           </button>
           <div class="record-cluster">
-            <button id="record-btn" class="record-btn" type="button" title="Record optical canvas video (R)" disabled>
+            <button id="record-btn" class="record-btn" type="button" title="Record video (R)" disabled>
               <span class="record-btn__dot" aria-hidden="true"></span>
               <span id="record-label">Rec</span>
             </button>
@@ -235,7 +252,7 @@ function mountLayout() {
     opacityVal: root.querySelector('#opacity-val') as HTMLElement,
     pureToggle: root.querySelector('#pure-toggle') as HTMLButtonElement,
     cameraSelect: root.querySelector('#camera-select') as HTMLSelectElement,
-    plateBtn: root.querySelector('#plate-btn') as HTMLButtonElement,
+    snapshotBtn: root.querySelector('#snapshot-btn') as HTMLButtonElement,
     recordBtn: root.querySelector('#record-btn') as HTMLButtonElement,
     recordLabel: root.querySelector('#record-label') as HTMLElement,
     recordRes: root.querySelector('#record-res') as HTMLSelectElement,
@@ -244,10 +261,18 @@ function mountLayout() {
 }
 
 function renderSubbar(subbar: HTMLElement): void {
+  const isLite = hardwareProfile.tier === 'lite';
+
   if (state.activeTab === 'equations') {
     subbar.innerHTML = `
       <button class="chip-toggle ${state.showGrid ? 'is-on' : ''}" data-action="toggle-grid">Drafting Grid</button>
       <button class="chip-toggle" data-action="reset-blinks">Reset Counters</button>
+      ${
+        isLite
+          ? `<button class="chip-toggle ${heavyFeatures.pose ? 'is-on' : ''}" data-heavy="pose" title="Enable upper-body & arm pose engine">Full Pose</button>
+             <button class="chip-toggle ${heavyFeatures.entityCensus ? 'is-on' : ''}" data-heavy="entityCensus" title="Enable neural object & animal census">Entity Census</button>`
+          : ''
+      }
     `;
   } else if (state.activeTab === 'geometry') {
     const g = state.geometryLayers;
@@ -258,6 +283,12 @@ function renderSubbar(subbar: HTMLElement): void {
       <button class="chip-toggle chip-toggle--accent ${g.constellation ? 'is-on' : ''}" data-geo="constellation">Constellation</button>
       <button class="chip-toggle chip-toggle--accent ${g.goldenSpiral ? 'is-on' : ''}" data-geo="goldenSpiral">Golden Spiral φ</button>
       <button class="chip-toggle ${g.handTrails ? 'is-on' : ''}" data-geo="handTrails">Trails</button>
+      ${
+        isLite
+          ? `<button class="chip-toggle ${heavyFeatures.pose ? 'is-on' : ''}" data-heavy="pose" title="Enable upper-body & arm pose engine">Full Pose</button>
+             <button class="chip-toggle ${heavyFeatures.bodyMask ? 'is-on' : ''}" data-heavy="bodyMask" title="Enable pixel-accurate body silhouette mask">Body Mask</button>`
+          : ''
+      }
     `;
   } else {
     const p = state.playground;
@@ -318,6 +349,7 @@ function bootstrap(): void {
   let activeStream: MediaStream | null = null;
   let running = false;
   let rafId = 0;
+  let lastRecordElapsed = '';
 
   const stopActiveStream = () => {
     activeStream?.getTracks().forEach((t) => t.stop());
@@ -362,24 +394,33 @@ function bootstrap(): void {
     }
   });
 
-  // High-DPI PNG Plate Export
-  ui.plateBtn.addEventListener('click', () => {
+  // High-DPI PNG Snapshot Export
+  ui.snapshotBtn.addEventListener('click', () => {
     if (!running) return;
-    exportCanvasPlate(ui.canvas);
+    exportCanvasSnapshot(ui.canvas);
   });
 
-  // 720p -> 4K Video Recording
+  // 720p -> 4K Video Recording (instant 1-click stop, zero DOM thrash)
   const syncRecordUi = () => {
     const isRec = recorder.isRecording;
+    const isFin = recorder.isFinalizing;
     ui.recordBtn.classList.toggle('is-recording', isRec);
-    ui.recordRes.disabled = isRec;
-    if (!isRec) {
+    ui.recordBtn.disabled = !running || !recorder.isSupported || isFin;
+    ui.recordRes.disabled = isRec || isFin;
+    if (isFin) {
+      ui.recordLabel.textContent = 'Saving…';
+      lastRecordElapsed = '';
+    } else if (!isRec) {
       ui.recordLabel.textContent = 'Rec';
+      lastRecordElapsed = '';
+    } else {
+      ui.recordLabel.textContent = '00:00';
+      lastRecordElapsed = '00:00';
     }
   };
 
   ui.recordBtn.addEventListener('click', () => {
-    if (!running) return;
+    if (!running || recorder.isFinalizing) return;
     if (recorder.isRecording) {
       recorder.stop();
       syncRecordUi();
@@ -447,9 +488,27 @@ function bootstrap(): void {
     const target = (ev.target as HTMLElement).closest('button');
     if (!target) return;
 
+    const heavyKey = target.dataset.heavy as keyof HeavyFeatureFlags | undefined;
+    if (heavyKey) {
+      heavyFeatures[heavyKey] = !heavyFeatures[heavyKey];
+      if (heavyKey === 'bodyMask' && heavyFeatures.bodyMask) {
+        state.geometryLayers.bodyPatterns = true;
+      }
+      if (heavyKey === 'entityCensus' && heavyFeatures.entityCensus) {
+        state.geometryLayers.objectPatterns = true;
+      }
+      renderSubbar(ui.subbar);
+      return;
+    }
+
     const geoKey = target.dataset.geo as keyof AppState['geometryLayers'] | undefined;
     if (geoKey) {
       state.geometryLayers[geoKey] = !state.geometryLayers[geoKey];
+      // On slower machines, turning on Body Patterns or Entity Patterns activates its underlying engine
+      if (hardwareProfile.tier === 'lite') {
+        if (geoKey === 'bodyPatterns') heavyFeatures.bodyMask = state.geometryLayers.bodyPatterns;
+        if (geoKey === 'objectPatterns') heavyFeatures.entityCensus = state.geometryLayers.objectPatterns;
+      }
       renderSubbar(ui.subbar);
       return;
     }
@@ -523,7 +582,7 @@ function bootstrap(): void {
     else if (e.key === '2') ui.tabButtons[1]?.click();
     else if (e.key === '3') ui.tabButtons[2]?.click();
     else if (k === 'b') ui.pureToggle.click();
-    else if (k === 's' && running) ui.plateBtn.click();
+    else if (k === 's' && running) ui.snapshotBtn.click();
     else if (k === 'r' && running && recorder.isSupported) ui.recordBtn.click();
   });
 
@@ -569,12 +628,6 @@ function bootstrap(): void {
     renderer.playground.getSketchTelemetry()
   );
 
-  const computePerformanceTier = (): PerformanceTier => {
-    if (tracker.isCpuFallback || smoothFps < 28) return 'lite';
-    if (smoothFps < 44) return 'balanced';
-    return 'high';
-  };
-
   const loop = (nowMs: number) => {
     if (!running) return;
 
@@ -594,13 +647,18 @@ function bootstrap(): void {
         ? ui.video.videoWidth / ui.video.videoHeight
         : 16 / 9;
 
-    const tier = computePerformanceTier();
     const highFreqHandOnly =
       state.activeTab === 'playground' && state.playground.sketchMode !== 'off';
     const detectEntities =
-      !highFreqHandOnly && (state.activeTab === 'equations' || state.activeTab === 'geometry');
+      !highFreqHandOnly &&
+      heavyFeatures.entityCensus &&
+      (state.activeTab === 'equations' || state.activeTab === 'geometry');
     const computeBodyMask =
-      !highFreqHandOnly && state.activeTab === 'geometry' && state.geometryLayers.bodyPatterns;
+      !highFreqHandOnly &&
+      heavyFeatures.bodyMask &&
+      state.activeTab === 'geometry' &&
+      state.geometryLayers.bodyPatterns;
+    const runPose = !highFreqHandOnly && heavyFeatures.pose;
 
     const vision = tracker.detect(
       ui.video,
@@ -609,10 +667,10 @@ function bootstrap(): void {
       detectEntities,
       computeBodyMask,
       highFreqHandOnly,
-      tier
+      runPose
     );
     const motion =
-      highFreqHandOnly || tier === 'lite'
+      highFreqHandOnly || hardwareProfile.tier === 'lite'
         ? { kineticEnergy: 0, dominantAngleDeg: 0, activeCells: 0, vectors: [] }
         : opticalFlow.compute(ui.video, state.mirrorVideo);
 
@@ -662,8 +720,12 @@ function bootstrap(): void {
     renderer.render(ui.canvas, ui.video, latestFrame, state);
 
     if (recorder.isRecording) {
-      recorder.pushFrame(ui.canvas);
-      ui.recordLabel.textContent = recorder.getElapsedFormatted();
+      recorder.pushFrame(ui.canvas, nowMs);
+      const elapsed = recorder.getElapsedFormatted();
+      if (elapsed !== lastRecordElapsed) {
+        lastRecordElapsed = elapsed;
+        ui.recordLabel.textContent = elapsed;
+      }
     }
 
     if (
@@ -711,8 +773,17 @@ function bootstrap(): void {
         ui.statusEl.textContent = msg;
       });
 
+      // Classify hardware once after MediaPipe delegate calibration
+      hardwareProfile = detectHardwareProfile(tracker.isCpuFallback);
+      heavyFeatures = getDefaultHeavyFeatures(hardwareProfile);
+      if (hardwareProfile.tier === 'lite') {
+        state.geometryLayers.bodyPatterns = false;
+        state.geometryLayers.objectPatterns = false;
+      }
+      renderSubbar(ui.subbar);
+
       ui.gate.classList.add('is-hidden');
-      ui.plateBtn.disabled = false;
+      ui.snapshotBtn.disabled = false;
       ui.recordBtn.disabled = !recorder.isSupported;
       running = true;
       lastFrameMs = performance.now();

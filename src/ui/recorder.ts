@@ -9,10 +9,10 @@ interface ResolutionSpec {
 }
 
 export const RECORDING_PRESETS: Record<RecordingResolution, ResolutionSpec> = {
-  '720p': { label: '720p', width: 1280, height: 720, fps: 60, bitrate: 6_000_000 },
-  '1080p': { label: '1080p', width: 1920, height: 1080, fps: 60, bitrate: 12_000_000 },
+  '720p': { label: '720p', width: 1280, height: 720, fps: 30, bitrate: 6_000_000 },
+  '1080p': { label: '1080p', width: 1920, height: 1080, fps: 30, bitrate: 12_000_000 },
   '1440p': { label: '1440p', width: 2560, height: 1440, fps: 30, bitrate: 20_000_000 },
-  '4k': { label: '4K', width: 3840, height: 2160, fps: 30, bitrate: 35_000_000 },
+  '4k': { label: '4K', width: 3840, height: 2160, fps: 30, bitrate: 32_000_000 },
 };
 
 function formatTimestampSlug(): string {
@@ -26,10 +26,13 @@ function triggerDownload(blob: Blob, filename: string): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 4000);
 }
 
 function pickBestVideoMime(): { mimeType: string; ext: 'mp4' | 'webm' } {
@@ -50,22 +53,21 @@ function pickBestVideoMime(): { mimeType: string; ext: 'mp4' | 'webm' } {
 }
 
 /**
- * Exports a crisp archival PNG plate of the live optical canvas.
+ * Exports a crisp full-DPI PNG snapshot of the live optical canvas.
  */
-export function exportCanvasPlate(canvas: HTMLCanvasElement): void {
+export function exportCanvasSnapshot(canvas: HTMLCanvasElement): void {
   if (canvas.width === 0 || canvas.height === 0) return;
   canvas.toBlob((blob) => {
     if (!blob) return;
-    triggerDownload(blob, `axioma-plate-${formatTimestampSlug()}.png`);
+    triggerDownload(blob, `axioma-snapshot-${formatTimestampSlug()}.png`);
   }, 'image/png');
 }
 
 /**
  * Resolution-scalable optical canvas recorder (720p -> 4K).
- * Draws each live rendered frame onto a target-resolution offscreen matte canvas
- * without stretching aspect ratio, negotiates the best cross-browser codec
- * (MP4 on Safari/modern Chromium, VP9/VP8 WebM on Chrome/Firefox), and downloads
- * the recording cleanly when stopped.
+ * Paces frame blits cleanly at 30 FPS to match webcam cadence without starving
+ * the main thread, preserves aspect ratio on an obsidian (#0C0D0E) matte,
+ * stops instantaneously on the first click, and negotiates MP4/WebM across browsers.
  */
 export class OpticalCanvasRecorder {
   private readonly offscreen: HTMLCanvasElement;
@@ -74,8 +76,11 @@ export class OpticalCanvasRecorder {
   private stream: MediaStream | null = null;
   private chunks: Blob[] = [];
   private active = false;
+  private finalizing = false;
   private resolution: RecordingResolution = '1080p';
   private startedAtMs = 0;
+  private lastPushMs = 0;
+  private frameIntervalMs = 33.33;
   private ext: 'mp4' | 'webm' = 'webm';
 
   constructor() {
@@ -85,6 +90,10 @@ export class OpticalCanvasRecorder {
 
   public get isRecording(): boolean {
     return this.active;
+  }
+
+  public get isFinalizing(): boolean {
+    return this.finalizing;
   }
 
   public get isSupported(): boolean {
@@ -105,18 +114,20 @@ export class OpticalCanvasRecorder {
   public start(
     sourceCanvas: HTMLCanvasElement,
     resolution: RecordingResolution,
-    onStop?: () => void
+    onFinalized?: () => void
   ): boolean {
-    if (this.active || !this.isSupported || !this.ctx) return false;
+    if (this.active || this.finalizing || !this.isSupported || !this.ctx) return false;
     if (sourceCanvas.width === 0 || sourceCanvas.height === 0) return false;
 
     const spec = RECORDING_PRESETS[resolution];
     this.resolution = resolution;
+    this.frameIntervalMs = 1000 / spec.fps;
     this.offscreen.width = spec.width;
     this.offscreen.height = spec.height;
+    this.lastPushMs = 0;
 
-    // Paint initial frame immediately so stream starts with valid content
-    this.pushFrame(sourceCanvas);
+    // Paint initial frame immediately so the video stream starts cleanly
+    this.blitFrame(sourceCanvas);
 
     const { mimeType, ext } = pickBestVideoMime();
     this.ext = ext;
@@ -137,31 +148,44 @@ export class OpticalCanvasRecorder {
         const blob = new Blob(this.chunks, {
           type: mimeType || `video/${this.ext}`,
         });
+        this.cleanupStream();
+        this.finalizing = false;
         if (blob.size > 0) {
           triggerDownload(
             blob,
             `axioma-${this.resolution}-${formatTimestampSlug()}.${this.ext}`
           );
         }
-        this.cleanupStream();
-        onStop?.();
+        onFinalized?.();
       };
 
-      this.recorder.start(250);
+      this.recorder.start(500);
       this.active = true;
+      this.finalizing = false;
       this.startedAtMs = performance.now();
       return true;
     } catch {
       this.cleanupStream();
+      this.active = false;
+      this.finalizing = false;
       return false;
     }
   }
 
   /**
-   * Copies the current live optical canvas into the target-resolution recording frame
-   * while preserving aspect ratio on an obsidian (#0C0D0E) matte.
+   * Paces frame copies to the target recording FPS (30 FPS) so 1080p/4K recording
+   * never stalls the live 60 FPS UI or MediaPipe inference.
    */
-  public pushFrame(sourceCanvas: HTMLCanvasElement): void {
+  public pushFrame(sourceCanvas: HTMLCanvasElement, nowMs: number): void {
+    if (!this.active) return;
+    if (this.lastPushMs > 0 && nowMs - this.lastPushMs < this.frameIntervalMs - 2) {
+      return;
+    }
+    this.lastPushMs = nowMs;
+    this.blitFrame(sourceCanvas);
+  }
+
+  private blitFrame(sourceCanvas: HTMLCanvasElement): void {
     if (!this.ctx || sourceCanvas.width === 0 || sourceCanvas.height === 0) return;
     const tw = this.offscreen.width;
     const th = this.offscreen.height;
@@ -176,21 +200,24 @@ export class OpticalCanvasRecorder {
     const dy = (th - dh) * 0.5;
 
     this.ctx.imageSmoothingEnabled = true;
-    this.ctx.imageSmoothingQuality = 'high';
+    this.ctx.imageSmoothingQuality = 'medium';
     this.ctx.drawImage(sourceCanvas, dx, dy, dw, dh);
   }
 
   public stop(): void {
-    if (!this.active) return;
+    if (!this.active || this.finalizing) return;
     this.active = false;
+    this.finalizing = true;
     try {
       if (this.recorder && this.recorder.state !== 'inactive') {
         this.recorder.stop();
       } else {
         this.cleanupStream();
+        this.finalizing = false;
       }
     } catch {
       this.cleanupStream();
+      this.finalizing = false;
     }
   }
 
