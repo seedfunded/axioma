@@ -24,8 +24,7 @@ Axioma turns any laptop or desktop webcam into a 100% on-device mathematical obs
 
 - **Feed Opacity Slider** — Blend raw camera feed from `0%` to `100%`
 - **Pure Geometry (`B`)** — Instant blackout toggle hiding raw video so only living geometry and equations remain
-- **Snapshot (`S`)** — Save a full-resolution PNG screenshot of the live optical stage
-- **Rec (`R`)** — Record the live optical stage directly in `720p`, `1080p`, `1440p`, or `4K` (auto-negotiates MP4 / VP9 WebM) and download immediately on stop
+- **Rec (`R`)** — Record the live optical stage directly in `720p`, `1080p`, `1440p`, or `4K` (auto-negotiates MP4 / VP9 WebM), then click **Download** to save or **×** to discard
 - **Collapsible Sidebar (`›` / `‹`)** — Hide or restore the curatorial inspector panel at any time
 - **Multi-Camera Switcher** — Automatically appears in the header when more than one webcam is connected
 - **Tabs (`1` / `2` / `3`)** — Switch between Equations, Geometry, and Playground
