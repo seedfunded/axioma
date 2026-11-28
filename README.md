@@ -2,6 +2,8 @@
 
 **Real-time spatial mathematics & living geometry observatory driven by your camera.**
 
+**Live Demo:** [seedfunded.github.io/axioma](https://seedfunded.github.io/axioma/) · **License:** [MIT](./LICENSE) · **Contributing:** [CONTRIBUTING.md](./CONTRIBUTING.md)
+
 Axioma turns any laptop or desktop webcam into a 100% on-device mathematical observatory styled after a Swiss white-cube generative art gallery. Every blink, oral movement, hand vector, body silhouette, facial proportion, and mid-air Fourier sketch is computed locally in the browser using WebAssembly & WebGL (MediaPipe Tasks Vision) alongside live KaTeX equations and 60 FPS mathematical figures—no video ever leaves your device.
 
 ## Observatory Modes

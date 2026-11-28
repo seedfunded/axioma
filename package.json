@@ -4,6 +4,26 @@
   "private": true,
   "type": "module",
   "description": "Real-time spatial mathematics and living geometry observatory driven by your camera.",
+  "license": "MIT",
+  "homepage": "https://seedfunded.github.io/axioma/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/seedfunded/axioma.git"
+  },
+  "bugs": {
+    "url": "https://github.com/seedfunded/axioma/issues"
+  },
+  "keywords": [
+    "mathematics",
+    "geometry",
+    "fourier-transform",
+    "computer-vision",
+    "mediapipe",
+    "webgl",
+    "katex",
+    "typescript",
+    "creative-coding"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
