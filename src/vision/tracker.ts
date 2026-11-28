@@ -22,6 +22,8 @@ export interface VisionFrameResult {
   bodyMask: HTMLCanvasElement | null;
 }
 
+type VisionFileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
+
 const WASM_CDN =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm';
 const FACE_MODEL_URL =
@@ -41,6 +43,7 @@ function smoothLandmarks(prev: Vec3[] | undefined, next: Vec3[], alpha = 0.58): 
 }
 
 export class VisionTracker {
+  private visionPromise: Promise<VisionFileset> | null = null;
   private faceLandmarker: FaceLandmarker | null = null;
   private handLandmarker: HandLandmarker | null = null;
   private poseLandmarker: PoseLandmarker | null = null;
@@ -51,6 +54,8 @@ export class VisionTracker {
   private lastVideoTime = -1;
   private lastMonotonicTs = 0;
   private ready = false;
+  private secondaryStarted = false;
+  private disposed = false;
   private usingCpuFallback = false;
 
   // Offscreen downscaler ONLY for >1280px (e.g. 1080p/4K USB) cameras so MediaPipe stays fast
@@ -70,44 +75,85 @@ export class VisionTracker {
     return this.usingCpuFallback;
   }
 
+  /**
+   * Silently preloads the MediaPipe WASM runtime on page load (before the user
+   * clicks Initialize) so startup feels near-instant on both Safari and Chrome.
+   */
+  public prewarm(): void {
+    if (!this.visionPromise) {
+      this.visionPromise = FilesetResolver.forVisionTasks(WASM_CDN).catch((err) => {
+        this.visionPromise = null;
+        throw err;
+      });
+    }
+  }
+
+  private getVision(): Promise<VisionFileset> {
+    if (!this.visionPromise) {
+      this.prewarm();
+    }
+    return this.visionPromise!;
+  }
+
+  /**
+   * Fast parallel initialization: loads Face + Hand landmarkers concurrently so the
+   * live optical stage opens immediately, then warms up Pose, Body Mask, and Entity
+   * Census in the background without blocking the user.
+   */
   public async init(onProgress?: (msg: string) => void): Promise<void> {
     if (this.ready) return;
+    this.disposed = false;
 
-    onProgress?.('Loading WebAssembly vision runtime…');
-    const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
+    onProgress?.('Calibrating optical runtime & core sensors…');
+    const vision = await this.getVision();
 
-    onProgress?.('Calibrating facial geometry & oral/tongue analyzer…');
-    this.faceLandmarker = await this.createFaceLandmarker(vision, 'GPU').catch(() => {
-      this.usingCpuFallback = true;
-      return this.createFaceLandmarker(vision, 'CPU');
-    });
-
-    onProgress?.('Calibrating hand kinematics (21 joints × 2)…');
-    this.handLandmarker = await this.createHandLandmarker(vision, 'GPU').catch(() => {
-      this.usingCpuFallback = true;
-      return this.createHandLandmarker(vision, 'CPU');
-    });
-
-    onProgress?.('Calibrating upper-body & arm geometry…');
-    this.poseLandmarker = await this.createPoseLandmarker(vision, 'GPU')
-      .catch(() => {
+    const [face, hand] = await Promise.all([
+      this.createFaceLandmarker(vision, 'GPU').catch(() => {
         this.usingCpuFallback = true;
-        return this.createPoseLandmarker(vision, 'CPU');
-      })
-      .catch(() => null);
+        return this.createFaceLandmarker(vision, 'CPU');
+      }),
+      this.createHandLandmarker(vision, 'GPU').catch(() => {
+        this.usingCpuFallback = true;
+        return this.createHandLandmarker(vision, 'CPU');
+      }),
+    ]);
 
-    onProgress?.('Calibrating pixel-accurate body silhouette mask…');
-    await this.bodyMaskEngine.init(vision);
+    if (this.disposed) {
+      face.close();
+      hand.close();
+      return;
+    }
 
-    onProgress?.('Calibrating dedicated neural entity census engine…');
-    await this.entityEngine.init(vision);
-
+    this.faceLandmarker = face;
+    this.handLandmarker = hand;
     this.ready = true;
-    onProgress?.('All optical sensors calibrated.');
+    onProgress?.('Core optical sensors ready.');
+
+    // Warm up secondary engines in parallel in the background so startup never stalls
+    this.initSecondaryEngines(vision);
+  }
+
+  private initSecondaryEngines(vision: VisionFileset): void {
+    if (this.secondaryStarted) return;
+    this.secondaryStarted = true;
+
+    void Promise.allSettled([
+      this.createPoseLandmarker(vision, 'GPU')
+        .catch(() => this.createPoseLandmarker(vision, 'CPU'))
+        .then((pose) => {
+          if (this.disposed) {
+            pose.close();
+            return;
+          }
+          this.poseLandmarker = pose;
+        }),
+      this.bodyMaskEngine.init(vision),
+      this.entityEngine.init(vision),
+    ]);
   }
 
   private async createFaceLandmarker(
-    vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
+    vision: VisionFileset,
     delegate: 'GPU' | 'CPU'
   ): Promise<FaceLandmarker> {
     return FaceLandmarker.createFromOptions(vision, {
@@ -120,7 +166,7 @@ export class VisionTracker {
   }
 
   private async createHandLandmarker(
-    vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
+    vision: VisionFileset,
     delegate: 'GPU' | 'CPU'
   ): Promise<HandLandmarker> {
     return HandLandmarker.createFromOptions(vision, {
@@ -134,7 +180,7 @@ export class VisionTracker {
   }
 
   private async createPoseLandmarker(
-    vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
+    vision: VisionFileset,
     delegate: 'GPU' | 'CPU'
   ): Promise<PoseLandmarker> {
     return PoseLandmarker.createFromOptions(vision, {
@@ -296,6 +342,7 @@ export class VisionTracker {
   }
 
   public dispose(): void {
+    this.disposed = true;
     try {
       this.faceLandmarker?.close();
       this.handLandmarker?.close();
@@ -309,5 +356,6 @@ export class VisionTracker {
     this.handLandmarker = null;
     this.poseLandmarker = null;
     this.ready = false;
+    this.secondaryStarted = false;
   }
 }

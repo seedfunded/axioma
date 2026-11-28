@@ -347,6 +347,7 @@ function renderSubbar(subbar: HTMLElement): void {
 
 function bootstrap(): void {
   const ui = mountLayout();
+  tracker.prewarm();
   inspector.attachCanvases(
     sidebarVisuals.earCanvas,
     sidebarVisuals.geometryCanvas,
@@ -784,17 +785,20 @@ function bootstrap(): void {
     ui.statusEl.textContent = 'Requesting camera permission…';
 
     try {
-      const stream = await openCameraStream();
+      // Run camera acquisition and core Face/Hand model loading concurrently
+      const [stream] = await Promise.all([
+        openCameraStream(),
+        tracker.init((msg) => {
+          ui.statusEl.textContent = msg;
+        }),
+      ]);
+
       activeStream = stream;
       ui.video.srcObject = stream;
       await ui.video.play();
 
       const activeDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId;
-      await populateCameraList(activeDeviceId);
-
-      await tracker.init((msg) => {
-        ui.statusEl.textContent = msg;
-      });
+      void populateCameraList(activeDeviceId);
 
       // Classify hardware once after MediaPipe delegate calibration
       hardwareProfile = detectHardwareProfile(tracker.isCpuFallback);
